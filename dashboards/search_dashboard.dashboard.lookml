@@ -32,19 +32,6 @@
   # ===========================================================================
   filters:
 
-  - name: Client
-    title: "Client"
-    default_value: 'Stokke'
-    type: field_filter
-    allow_multiple_values: false
-    required: false
-    model: stokke_pacing
-    explore: stokke_pacing_looker_dtable
-    listens_to_filters: []
-    field: stokke_pacing_looker_dtable.client
-    ui_config:
-      display: inline
-
   - name: Account
     title: Account
     type: field_filter
@@ -53,7 +40,7 @@
     required: false
     model: stokke_pacing
     explore: stokke_pacing_looker_dtable
-    listens_to_filters: [Client]
+    listens_to_filters: []
     field: stokke_pacing_looker_dtable.account
 
   - name: Account ID
@@ -64,7 +51,7 @@
     required: false
     model: stokke_pacing
     explore: stokke_pacing_looker_dtable
-    listens_to_filters: [Client, Account]
+    listens_to_filters: [Account]
     field: stokke_pacing_looker_dtable.account_id
     ui_config:
       display: inline
@@ -603,7 +590,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2
@@ -686,7 +672,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2
@@ -747,7 +732,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2
@@ -825,7 +809,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2
@@ -889,7 +872,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2
@@ -949,7 +931,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2
@@ -1015,7 +996,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Select Date Granularity: stokke_pacing_looker_dtable.date_granularity
       Keyword: stokke_pacing_looker_dtable.keyword
@@ -1060,7 +1040,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Select Date Granularity: stokke_pacing_looker_dtable.date_granularity
       Segment 1: stokke_pacing_looker_dtable.segment_1
@@ -1115,7 +1094,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Select Date Granularity: stokke_pacing_looker_dtable.date_granularity
       Campaign: stokke_pacing_looker_dtable.campaign
@@ -1179,7 +1157,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2
@@ -1212,7 +1189,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2
@@ -1290,7 +1266,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2
@@ -1325,7 +1300,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Campaign: stokke_pacing_looker_dtable.campaign
       Breakdown 1: stokke_pacing_looker_dtable.breakdown_1_selector
@@ -1372,7 +1346,6 @@
       stokke_pacing_looker_dtable.total_cost: "#1a73e8"
     listen:
       Account: stokke_pacing_looker_dtable.account
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Campaign: stokke_pacing_looker_dtable.campaign
       Budget Line Item: stokke_pacing_looker_dtable.budget_line_item
@@ -1404,7 +1377,6 @@
       stokke_pacing_looker_dtable.total_cost: "#1a73e8"
     listen:
       Account: stokke_pacing_looker_dtable.account
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Campaign: stokke_pacing_looker_dtable.campaign
       Budget Line Item: stokke_pacing_looker_dtable.budget_line_item
@@ -1435,7 +1407,6 @@
     rows_font_size: 12
     listen:
       Account: stokke_pacing_looker_dtable.account
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Campaign: stokke_pacing_looker_dtable.campaign
       Budget Line Item: stokke_pacing_looker_dtable.budget_line_item
@@ -1479,7 +1450,6 @@
     show_comparison: true
     listen:
       Account: stokke_pacing_looker_dtable.account
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Segment 1: stokke_pacing_looker_dtable.segment_1
@@ -1509,7 +1479,6 @@
     show_comparison: true
     listen:
       Account: stokke_pacing_looker_dtable.account
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Segment 1: stokke_pacing_looker_dtable.segment_1
@@ -1539,7 +1508,6 @@
     show_comparison: true
     listen:
       Account: stokke_pacing_looker_dtable.account
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Segment 1: stokke_pacing_looker_dtable.segment_1
@@ -1569,7 +1537,6 @@
     show_comparison: true
     listen:
       Account: stokke_pacing_looker_dtable.account
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Segment 1: stokke_pacing_looker_dtable.segment_1
@@ -1599,7 +1566,6 @@
     show_comparison: true
     listen:
       Account: stokke_pacing_looker_dtable.account
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Segment 1: stokke_pacing_looker_dtable.segment_1
@@ -1629,7 +1595,6 @@
     show_comparison: true
     listen:
       Account: stokke_pacing_looker_dtable.account
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Segment 1: stokke_pacing_looker_dtable.segment_1
@@ -1691,7 +1656,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2
@@ -1792,7 +1756,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1 (WoW): stokke_pacing_looker_dtable.segment_1
       Segment 2 (WoW): stokke_pacing_looker_dtable.segment_2
@@ -1871,7 +1834,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1 (WoW): stokke_pacing_looker_dtable.segment_1
       Segment 2 (WoW): stokke_pacing_looker_dtable.segment_2
@@ -1909,7 +1871,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1 (WoW): stokke_pacing_looker_dtable.segment_1
       Segment 2 (WoW): stokke_pacing_looker_dtable.segment_2
@@ -1962,7 +1923,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2
@@ -1995,7 +1955,6 @@
     rows_font_size: 12
     listen:
       Account: stokke_pacing_looker_dtable.account
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Campaign: stokke_pacing_looker_dtable.campaign
       Budget Line Item: stokke_pacing_looker_dtable.budget_line_item
@@ -2030,7 +1989,6 @@
     listen:
       Account: stokke_pacing_looker_dtable.account
       Date Range: stokke_pacing_looker_dtable.date_date
-      Client: stokke_pacing_looker_dtable.client
       Account ID: stokke_pacing_looker_dtable.account_id
       Segment 1: stokke_pacing_looker_dtable.segment_1
       Segment 2: stokke_pacing_looker_dtable.segment_2

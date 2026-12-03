@@ -78,23 +78,6 @@
   # ===========================================================================
   filters:
 
-  - name: Client
-    title: "Client"
-    default_value: 'Stokke'
-    type: field_filter
-    # Opening on one client rather than on all of them: with the filter empty
-    # every tile reads the whole table, and one client's numbers are summed
-    # with the rest without saying so.
-    allow_multiple_values: true
-    required: false
-    model: stokke_pacing
-    explore: stokke_pacing_looker_dtable
-    listens_to_filters: []
-    field: stokke_pacing_looker_dtable.client
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
   - name: Date Range
     title: "Date range"
     type: field_filter
@@ -638,7 +621,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -683,7 +665,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -712,7 +693,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -741,7 +721,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -770,7 +749,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -799,7 +777,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -828,7 +805,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -923,7 +899,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -997,7 +972,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1037,7 +1011,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1091,7 +1064,6 @@
       stokke_pacing_looker_dtable.coverage_metric_plain: "#EC5829"
     listen:
       Coverage Metric: stokke_pacing_looker_dtable.coverage_metric_selector
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1128,7 +1100,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1194,7 +1165,6 @@
     show_comparison: false
     listen:
       Comparison Window: stokke_pacing_looker_dtable.comparison_window
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1224,7 +1194,6 @@
       stokke_pacing_looker_dtable.win_spend: "#EC5829"
     listen:
       Comparison Window: stokke_pacing_looker_dtable.comparison_window
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1254,7 +1223,6 @@
       stokke_pacing_looker_dtable.win_clicks: "#EC5829"
     listen:
       Comparison Window: stokke_pacing_looker_dtable.comparison_window
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1284,7 +1252,6 @@
       stokke_pacing_looker_dtable.win_conversions: "#EC5829"
     listen:
       Comparison Window: stokke_pacing_looker_dtable.comparison_window
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1315,7 +1282,6 @@
       stokke_pacing_looker_dtable.win_cpa: "#EC5829"
     listen:
       Comparison Window: stokke_pacing_looker_dtable.comparison_window
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1345,7 +1311,6 @@
       stokke_pacing_looker_dtable.win_roas: "#EC5829"
     listen:
       Comparison Window: stokke_pacing_looker_dtable.comparison_window
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1375,7 +1340,6 @@
       stokke_pacing_looker_dtable.win_impressionshare: "#EC5829"
     listen:
       Comparison Window: stokke_pacing_looker_dtable.comparison_window
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1443,7 +1407,6 @@
       Comparison - cumulative: "#C3BCB5"
     listen:
       Comparison Window: stokke_pacing_looker_dtable.comparison_window
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1482,7 +1445,6 @@
       Comparison - stokke_pacing_looker_dtable.plain_paired_metric: "#C3BCB5"
     listen:
       Comparison Window: stokke_pacing_looker_dtable.comparison_window
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1551,7 +1513,6 @@
         is_active: true
     listen:
       Comparison Window: stokke_pacing_looker_dtable.comparison_window
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1631,7 +1592,6 @@
         showValues: true, unpinAxis: false, tickDensity: default, tickDensityCustom: 5,
         type: linear}]
     listen:
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1703,7 +1663,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1785,7 +1744,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1845,7 +1803,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1900,7 +1857,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -1959,7 +1915,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -2013,7 +1968,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -2053,7 +2007,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -2111,7 +2064,6 @@
       stokke_pacing_looker_dtable.coverage_lost_is_budget: "#C3BCB5"
       stokke_pacing_looker_dtable.click_share: "#1E1E1E"
     listen:
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -2148,7 +2100,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -2204,7 +2155,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -2257,7 +2207,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
@@ -2297,7 +2246,6 @@
     listen:
       Date Range: stokke_pacing_looker_dtable.scorecard_date_range
       Compare: stokke_pacing_looker_dtable.comparison_mode
-      Client: stokke_pacing_looker_dtable.client
       Publisher: stokke_pacing_looker_dtable.publisher
       Account: stokke_pacing_looker_dtable.account
       Campaign Type: stokke_pacing_looker_dtable.channel
