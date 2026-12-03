@@ -21,6 +21,15 @@ view: +stokke_pacing_looker_dtable {
   # Time helpers
   # ===========================================================================
 
+  dimension: iso_week {
+    group_label: "Date"
+    label: "ISO #"
+    description: "ISO week number of the year (1-53)."
+    type: number
+    sql: WEEKISO(${date_raw}) ;;
+    value_format_name: id
+  }
+
   dimension: iso_week_label {
     group_label: "Date"
     label: "ISO Week"
@@ -85,6 +94,38 @@ view: +stokke_pacing_looker_dtable {
     label: "Date Range"
     description: "Period for the scorecards. The comparison uses the preceding period of the same length."
     type: date
+  }
+
+  dimension: scorecard_period_days {
+    hidden: yes
+    type: number
+    sql: {% if scorecard_date_range._is_filtered %}
+           DATEDIFF('day', {% date_start scorecard_date_range %}, {% date_end scorecard_date_range %})
+         {% else %}
+           NULL
+         {% endif %} ;;
+  }
+
+  dimension: in_current_period {
+    hidden: yes
+    type: yesno
+    sql: {% if scorecard_date_range._is_filtered %}
+           ${date_raw} >= {% date_start scorecard_date_range %}
+           AND ${date_raw} < {% date_end scorecard_date_range %}
+         {% else %}
+           TRUE
+         {% endif %} ;;
+  }
+
+  dimension: in_previous_period {
+    hidden: yes
+    type: yesno
+    sql: {% if scorecard_date_range._is_filtered %}
+           ${date_raw} >= DATEADD('day', -${scorecard_period_days}, {% date_start scorecard_date_range %})
+           AND ${date_raw} < {% date_start scorecard_date_range %}
+         {% else %}
+           FALSE
+         {% endif %} ;;
   }
 
   # --------------------------------------------------------------- Impressions
