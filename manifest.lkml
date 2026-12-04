@@ -81,5 +81,6 @@ application: reporting_suite_stokke {
   entitlements: {
     core_api_methods: ["run_inline_query", "dashboard", "create_conversation", "conversational_analytics_chat"]
     external_api_urls: ["https://www.gstatic.com"]
+    use_downloads: yes  # Download CSV buttons in the drill pop-ups (blob download from the iframe)
   }
 }
