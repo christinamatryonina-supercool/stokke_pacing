@@ -96,7 +96,7 @@ application: campaign_deep_dive_stokke {
     standalone: yes
   }
   entitlements: {
-    core_api_methods: ["run_inline_query", "dashboard", "dashboard_element"]
+    core_api_methods: ["run_inline_query", "dashboard", "dashboard_element", "create_conversation", "conversational_analytics_chat"]
     external_api_urls: ["https://www.gstatic.com"]
     use_downloads: yes
   }

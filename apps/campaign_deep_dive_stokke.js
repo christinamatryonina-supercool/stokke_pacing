@@ -1113,6 +1113,99 @@ const INFO = {
   scov: 'Impressions won, lost to ad rank and lost to budget, as shares of the eligible impressions. Paid Search only.',
 };
 
+// ===== ASK THE DATA — ported from reporting-suite-checkr (apps/reporting-suite-checkr/app.js, DTB-149) =====
+// Same agent, same chat flow, same look as the Pacing dashboard's "✦ Ask the data" tab. Adapted here: the context line
+// (this app's filter bar, Conversion 1 / Conversion 2), the tab an answer links to, and the suggested questions.
+// The chat only runs when this app is built as a Looker extension (build/build_extension.py sets askHooks); in the local
+// preview or in a db:: Data App tile the tab shows a note instead.
+// Conversational Analytics agent "Ask the data – Stokke – Campaign Deep Dive" (model stokke_pacing, explore stokke_pacing_looker_dtable; knows media_channel and conversion_key_filter).
+const AGENT_ID = 'ecd081f174d6495f8fa05e4b3e11d079';
+// Set to false to hide the tab; the chat code does not depend on it.
+const SHOW_ASK = true;
+// Standard responses (DTB-149), CLIENT-level: approved questions and answers provided by the Media team. PENDING: none
+// received yet, so the list is empty and nothing about it is sent to the agent (same placeholder as the Pacing app).
+const STANDARD_RESPONSES = [];
+// Deep links from answers: the link switches tab inside the app and applies the selection the question was asked with
+// (same window). This app has no URL-parameter reader, so the href is the dashboard's own URL.
+const ASK_HREF = 'https://looker.deptagency.com/dashboards/85';
+const TAB_LABELS = { overview: 'Overview', period: 'Performance by period', deep: 'Campaign Deep Dive', strategic: 'Strategic', ask: 'Ask the data' };
+// Which tab an answer links to. 1) The fields the agent's query returned, when the response carries them: campaign-level
+// dimensions -> Campaign Deep Dive; day / week / month dimensions -> Performance by period; media channel or publisher ->
+// Strategic. 2) Otherwise the question: daily / weekly / monthly / trend -> Performance by period; campaigns, ad groups,
+// keywords, search terms, devices -> Campaign Deep Dive; segments, publishers, media channels -> Strategic.
+// 3) Unclear (totals for a period) -> Overview: every tab here shares the same filter bar.
+const SRC_DEEP_FIELDS = ['campaign', 'account', 'channel', 'ad_group', 'keyword', 'search_term', 'match_type', 'match_type_label', 'device', 'device_group', 'device_label', 'query_intent'];
+const SRC_PERIOD_FIELDS = ['date_date', 'date_week', 'date_month', 'date_quarter', 'date_year', 'date_day_of_week', 'week_start_date'];
+const SRC_STRAT_FIELDS = ['media_channel', 'publisher'];
+const SRC_TEXT = [
+  ['period', /\b(daily|weekly|monthly|by day|by week|by month|day by day|week by week|month by month|week over week|wow|day of week|weekdays?|trends?|trending)\b/i],
+  ['deep', /\b(campaigns?|ad ?groups?|keywords?|search terms?|devices?|match types?|campaign types?)\b/i],
+  ['strategic', /\b(segments?|metric sets?|publishers?|media channels?|channels?|platforms?|positions?|meta|linkedin|reddit|dv360|google ads|microsoft ads)\b/i],
+];
+// Shown until the agent's own name is read from the API (and if that read fails).
+const AGENT_NAME = "Ask the data – Stokke – Campaign Deep Dive";
+const ASK_SUGGESTIONS = [
+  "How did spend, conversions and cost per conversion change vs the comparison period?",
+  "Which campaigns drove the most conversions, and at what cost per conversion?",
+  "How did conversions and cost per conversion trend week by week over the last 8 weeks?",
+  "Which publishers or media channels explain the change in cost per conversion?",
+];
+const PUBLISHERS_TEXT = "Google Ads, Meta, DV360";
+// The chat endpoint answers as text/event-stream (a JSON array streamed in chunks), so through the
+// Extension SDK it can arrive as a string. Accept an array, a JSON string, SSE "data:" lines or chunks.
+const parseChatResponse = (resp) => {
+  if (Array.isArray(resp)) return resp;
+  if (resp && typeof resp === 'object') return Array.isArray(resp.messages) ? resp.messages : [resp];
+  const text = String(resp || '').trim();
+  if (!text) return [];
+  try {
+    const all = JSON.parse(text);
+    return Array.isArray(all) ? all : [all];
+  } catch (e) { /* not one JSON document: parse piece by piece */ }
+  const body = text.split(/\r?\n/).map((l) => l.replace(/^data:\s?/, '')).join('\n')
+    .replace(/^\s*\[/, '').replace(/\]\s*$/, '');
+  const out = [];
+  for (const chunk of body.split(/\n\s*,\s*\r?\n|\n(?=\{)/)) {
+    const c = chunk.trim().replace(/^,/, '').trim();
+    if (!c) continue;
+    try { out.push(JSON.parse(c)); } catch (e) { /* skip partial chunk */ }
+  }
+  return out;
+};
+
+// Minimal Markdown → HTML for agent answers (headings, bold, italics, lists, tables, code). Input is escaped first.
+const mdEscape = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mdInline = (t) => mdEscape(t)
+  .replace(/`([^`]+)`/g, '<code>$1</code>')
+  .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+  .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>');
+const markdown = (src) => {
+  const out = []; let list = null; let table = null;
+  const close = () => {
+    if (list) { out.push(`</${list}>`); list = null; }
+    if (table) { out.push('</table>'); table = null; }
+  };
+  for (const raw of String(src).split('\n')) {
+    const line = raw.trimEnd();
+    let m;
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;
+      const cells = line.trim().slice(1, -1).split('|').map((c) => mdInline(c.trim()));
+      if (!table) { close(); out.push('<table>'); table = true; out.push(`<tr>${cells.map((c) => `<th>${c}</th>`).join('')}</tr>`); }
+      else out.push(`<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`);
+      continue;
+    }
+    if ((m = line.match(/^(#{1,4})\s+(.*)/))) { close(); out.push(`<h4>${mdInline(m[2])}</h4>`); }
+    else if ((m = line.match(/^\s*[*-]\s+(.*)/))) { if (list !== 'ul') { close(); out.push('<ul>'); list = 'ul'; } out.push(`<li>${mdInline(m[1])}</li>`); }
+    else if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) { if (list !== 'ol') { close(); out.push('<ol>'); list = 'ol'; } out.push(`<li>${mdInline(m[1])}</li>`); }
+    else if (!line.trim()) close();
+    else { close(); out.push(`<p>${mdInline(line)}</p>`); }
+  }
+  close();
+  return out.join('');
+};
+// ===== end ASK THE DATA (constants and helpers) =====
+
 export class MediaDeepDiveStokkeApp extends DataApp {
   static properties = {
     tab: { type: String },
@@ -1137,7 +1230,17 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     statOpen: { type: Boolean },
     fbCompact: { type: Boolean },
     cp: { type: Object }, // the open conversion picker (see CONVERSION PICKER)
+
+    // Ask the data (ported from reporting-suite-checkr)
+    chat: { type: Array },
+    chatBusy: { type: Boolean },
+    draft: { type: String },
+    agentName: { type: String },
   };
+
+  // Set by the Looker extension build: { getCoreSDK, whenSdkReady, getExtensionSDK, vegaEmbed, expressionInterpreter }.
+  // A Data App tile can only run queries, so without these the Ask the data tab shows a note instead of the chat.
+  static askHooks = null;
 
   constructor() {
     super();
@@ -1172,6 +1275,13 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     this.tok = 0;
     this.dtok = 0;
     this.dark = false;
+    // Ask the data (ported from reporting-suite-checkr)
+    this.chat = [];
+    this.chatBusy = false;
+    this.draft = '';
+    this.conversationId = null;
+    this.agentName = AGENT_NAME;
+    this.agentNameRead = false;
     try { this.dark = new URLSearchParams(window.location.search).get('theme') === 'dark'; } catch (e) { /* stays light */ }
   }
 
@@ -1842,10 +1952,9 @@ export class MediaDeepDiveStokkeApp extends DataApp {
   }
 
   // The sticky filters in words, for the modal context line.
-  filterChips() {
-    const a = this.applied;
+  filterChips(a = this.applied) {
     return [['Channel', a.mc], ['Publisher', a.pub], ['Campaign Type', a.ctype], ['Device', a.dev],
-      ...this.taxActive().map(([p, v]) => [`Position ${p} (split on ${a.dl})`, v])].filter(([, v]) => v);
+      ...this.taxActive(a).map(([p, v]) => [`Position ${p} (split on ${a.dl})`, v])].filter(([, v]) => v);
   }
 
   renderMenu() {
@@ -3404,6 +3513,16 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     super.updated?.(changed);
     this.drawCharts();
     this.fbHold();
+    // Ask the data (ported from reporting-suite-checkr): Vega-Lite charts from the agent, drawn once in the DOM.
+    const hooks = this.constructor.askHooks;
+    if (this.tab !== 'ask' || !hooks) return;
+    for (const el of this.querySelectorAll('.ss-vega')) {
+      if (el._drawn === el.spec || !el.spec) continue;
+      el._drawn = el.spec;
+      const spec = { ...el.spec, width: 'container', autosize: { type: 'fit', contains: 'padding' } };
+      hooks.vegaEmbed(el, spec, { actions: false, renderer: 'svg', ast: true, expr: hooks.expressionInterpreter })
+        .catch((err) => { el.textContent = `Could not draw the chart: ${err?.message || err}`; });
+    }
   }
 
   // ---------- Compact sticky filter bar (self-contained pattern; meant to be copied to the Pacing app as is).
@@ -3670,6 +3789,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
       @media (max-width: 800px) { media-deep-dive-stokke-app .ss-hrow { grid-template-columns: minmax(0, 1fr); } }
       media-deep-dive-stokke-app .ss-link { background: none; border: none; color: var(--ind); cursor: pointer; padding: 0; margin-top: 6px; font: inherit; font-size: 13px; font-weight: 600; }
       media-deep-dive-stokke-app .ss-link:hover { text-decoration: underline; }
+      media-deep-dive-stokke-app a.ss-srclink { display: inline-block; margin-top: 8px; text-decoration: none; } /* Ask the data (ported) */
       media-deep-dive-stokke-app .ss-xgrid1 { min-width: 0; }
       media-deep-dive-stokke-app .ss-xgrid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; }
       media-deep-dive-stokke-app .ss-svg .b-cur.sel { stroke: var(--accent); stroke-width: 2.5; }
@@ -3917,6 +4037,17 @@ export class MediaDeepDiveStokkeApp extends DataApp {
       ${T} .ss-skel { background: var(--soft); border-radius: 12px; }
       ${T} .ss-foot details[open] { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); }
       ${T} .ss-foot code { background: var(--soft); }
+      /* Ask the data [.yl-chat-*, .yl-msg]: white log with 10px radius; user bubble ink with white text; agent soft; error #FBDADA;
+         send button in the accent with white text */
+      ${T} .ss-chat-log { background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+      ${T} .ss-chat-bar code { background: var(--card); border-color: var(--line); }
+      ${T} .ss-chat-input textarea { border: 1px solid var(--line); border-radius: 10px; }
+      ${T} .ss-chat-input button { background: var(--accent-fill); color: var(--accent-on); border-radius: 10px; padding: 0 18px; }
+      ${T} .ss-msg > div { border-radius: 12px; padding: 10px 14px; line-height: 1.45; }
+      ${T} .ss-msg.user > div { background: var(--ink); color: var(--card); white-space: pre-wrap; }
+      ${T} .ss-msg.agent > div { background: var(--soft); }
+      ${T} .ss-msg.error > div { background: var(--err-bg); color: var(--err-ink); }
+      ${T} .ss-md th, ${T} .ss-md td, ${T} .ss-table-wrap th, ${T} .ss-table-wrap td { border: 0; border-bottom: 1px solid var(--line); padding: 4px 8px; }
       /* Grey text directly on the page background (header subtitle, data-through, section intros, layer intros, footnotes) */
       ${T} .ss-top .ss-brand p, ${T} .ss-top .ss-live, ${T} .ss-vhead p:not(.ss-q), ${T} .ss-layer p,
       ${T} main > .ss-cap, ${T} .ss-grid > .ss-cap, ${T} .ss-foot, ${T} .ss-foot summary { color: var(--page-mut); }
@@ -4163,12 +4294,235 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     </style>`;
   }
 
+  // ===== ASK THE DATA — ported from reporting-suite-checkr (methods) =====
+  // The tab an answer links to (rule documented at SRC_DEEP_FIELDS). `fields` are the field names of the agent's query.
+  sourceTab(question, fields) {
+    const base = fields.map(n => String(n).toLowerCase().split('.').pop());
+    if (base.some(n => SRC_DEEP_FIELDS.includes(n))) return 'deep';
+    if (base.some(n => SRC_PERIOD_FIELDS.includes(n))) return 'period';
+    if (base.some(n => SRC_STRAT_FIELDS.includes(n))) return 'strategic';
+    const hit = SRC_TEXT.find(([, re]) => re.test(String(question || '')));
+    return hit ? hit[0] : 'overview';
+  }
+
+  // Field names of the agent's query: the generated Looker query when the response carries one, and the result columns.
+  answerFields(msgs, tables) {
+    const out = new Set();
+    const grab = q => { if (q && Array.isArray(q.fields)) q.fields.forEach(x => { if (typeof x === 'string') out.add(x); else if (x && x.name) out.add(x.name); }); };
+    msgs.forEach(m => { const d = m.data || {}; grab(d.generatedLookerQuery); grab(d.query && d.query.looker); grab(d.lookerQuery); });
+    tables.forEach(t => t.fields.forEach(fl => out.add(fl.name)));
+    return [...out];
+  }
+
+  // The link under an answer: the tab, the selection the question was asked with, and the readable text.
+  sourceLink(question, fields, asked) {
+    const tab = this.sourceTab(question, fields);
+    const a = asked.applied;
+    const w = winOf(a, this.meta);
+    const P = strPresets(this.meta.dataEnd);
+    const parts = [TAB_LABELS[tab], a.range === 'custom' ? `${lab(w.s)}–${labY(w.e)}` : (P[a.range] || {}).label || a.range];
+    const chips = this.filterChips(a);
+    chips.forEach(([, v]) => parts.push(v));
+    parts.push(cpLabel(a.c1));
+    if (!cpEmpty(a.c2)) parts.push(`Conv 2 ${cpLabel(a.c2)}`);
+    return { tab, applied: a, text: `See it in ${parts.join(' · ')}`, url: ASK_HREF };
+  }
+
+  // Same window: switch tab and apply the answer's selection (the filter bar the question was asked with).
+  async openSource(src) {
+    if (!src) return;
+    const same = JSON.stringify(src.applied) === JSON.stringify(this.applied);
+    if (same) this.setTab(src.tab);
+    else {
+      this.tab = src.tab;
+      this.menu = null; this.cp = null;
+      this.applied = structuredClone(src.applied);
+      await this.refresh();
+    }
+    try { window.scrollTo({ top: 0 }); } catch (e) { /* no window scroll */ }
+  }
+
+  // The selection in the filter bar, sent as a preamble so the agent answers for the same slice.
+  chatContext() {
+    const a = this.applied;
+    const w = this.win;
+    const P = strPresets(this.meta.dataEnd);
+    const parts = [];
+    parts.push(`period = ${a.range === 'custom' ? 'Custom range' : (P[a.range] || {}).label || a.range} (${iso(w.s)} to ${iso(w.e)})`);
+    if (w.cmp) parts.push(`compare with ${a.compare === 'yoy' ? 'same period last year' : 'previous period'} (${iso(w.cmp[0])} to ${iso(w.cmp[1])})`);
+    if (a.mc) parts.push(`media channel = ${a.mc}`);
+    if (a.pub) parts.push(`publisher = ${a.pub}`);
+    if (a.ctype) parts.push(`campaign type = ${a.ctype}`);
+    if (a.dev) parts.push(`device = ${a.dev}`);
+    const tc = this.taxCamps(a);
+    if (tc) parts.push(`campaign = ${tc.length ? this.campNames(tc, '; ') : 'none (no campaign matches the campaign name filters)'} (campaign name filters: ${this.taxActive(a).map(([p, v]) => `position ${p} = ${v}`).join(', ')}, name split on "${a.dl}")`);
+    // The conversion as an explicit filter instruction, so the agent counts exactly what the app counts.
+    const conv = (n) => {
+      const keys = this.convKeys(n);
+      const l = this.convLabel(n);
+      if (!keys.length) return `${l}: no matching conversion action in the data, so its conversions are 0`;
+      return `${l}: filter conversion_key_filter = ${keys.map(lookerValue).join(',')} (exact Publisher / Conversion Type pairs; never filter it by conversion type name) and use the _filtered measures (total_conversions_filtered, cpa_filtered, conversion_rate_filtered); spend stays unfiltered`;
+    };
+    parts.push(`conversion = ${conv(1)}`);
+    if (this.c2On) parts.push(`second conversion (Conversion 2, only when I ask about it; run it as a separate query) = ${conv(2)}`);
+    return `[App context: ${parts.join('; ')}. Use this unless my question names something else.]`;
+  }
+
+  // Campaign names for the chat: at most 20, then "and N more".
+  campNames(c, sep) {
+    return c.length > 20 ? `${c.slice(0, 20).join(sep)}${sep}and ${c.length - 20} more` : c.join(sep);
+  }
+
+  // Plain-language version of chatContext() for the page; the raw text is still what the agent receives.
+  chatSummary() {
+    const a = this.applied;
+    const w = this.win;
+    const P = strPresets(this.meta.dataEnd);
+    const period = a.range === 'custom' ? 'Custom range' : (P[a.range] || {}).label || a.range;
+    const parts = [`${period} (${lab(w.s)}–${lab(w.e)})${w.cmp ? ` vs ${this.cmpShort()}` : ''}`];
+    this.filterChips(a).forEach(([k, v]) => parts.push(`${k}: ${v}`));
+    parts.push(`Conversion 1: ${this.convLabel(1)}`);
+    if (this.c2On) parts.push(`Conversion 2: ${this.convLabel(2)}`);
+    return `Answers use: ${parts.join(' · ')}`;
+  }
+
+  // The agent's display name, read once from Looker so the subtitle follows renames.
+  async readAgentName() {
+    const hooks = this.constructor.askHooks;
+    if (this.agentNameRead || !hooks) return;
+    this.agentNameRead = true;
+    try {
+      await hooks.whenSdkReady();
+      const sdk = hooks.getCoreSDK();
+      const agent = sdk && await sdk.ok(sdk.get(`/agents/${AGENT_ID}`));
+      if (agent && agent.name) this.agentName = agent.name;
+    } catch (e) { /* keep the fallback name */ }
+  }
+
+  async ask(text) {
+    const question = String(text || '').trim();
+    const hooks = this.constructor.askHooks;
+    if (!question || this.chatBusy || !hooks) return;
+    this.draft = '';
+    // The selection the question is asked with (the agent gets it in chatContext); its answer links to the same one.
+    const asked = { applied: structuredClone(this.applied) };
+    this.chat = [...this.chat, { role: 'user', text: question }];
+    this.chatBusy = true;
+    try {
+      await hooks.whenSdkReady();
+      const sdk = hooks.getCoreSDK();
+      if (!sdk) throw new Error('Looker connection not ready yet. Try again in a few seconds.');
+      if (!this.conversationId) {
+        const conv = await sdk.ok(sdk.post('/conversations', null, { name: question.slice(0, 80), agent_id: AGENT_ID }));
+        this.conversationId = conv.id;
+      }
+      // The agent often needs 30-90 s (it plans, runs queries, then writes), longer than the SDK default timeout.
+      const resp = await sdk.ok(sdk.post('/conversational_analytics/chat', null, {
+        conversation_id: this.conversationId,
+        user_message: `${this.chatContext()}\n${question}`,
+      }, { timeout: 300 }));
+      const msgs = parseChatResponse(resp).map((m) => m.systemMessage || {});
+      const texts = msgs.map((m) => m.text).filter(Boolean);
+      const final = texts.filter((t) => t.textType === 'FINAL_RESPONSE');
+      const answer = (final.length ? final : texts.filter((t) => t.textType !== 'THOUGHT').slice(-1))
+        .map((t) => (t.parts || []).join('\n')).join('\n\n');
+      // Charts come as Vega-Lite specs; query results as rows with display names and formatted values.
+      const charts = msgs.map((m) => m.chart?.result?.vegaConfig).filter(Boolean);
+      const tables = msgs.map((m) => m.data?.result).filter((r) => r && Array.isArray(r.data) && r.data.length)
+        .map((r) => ({
+          name: r.name,
+          fields: (r.schema?.fields || Object.keys(r.data[0]).map((name) => ({ name }))).map((fl) => ({ name: fl.name, label: fl.displayName || fl.name })),
+          rows: r.formattedData && r.formattedData.length === r.data.length ? r.formattedData : r.data,
+        }));
+      const got = !!(answer || charts.length || tables.length);
+      this.chat = [...this.chat, {
+        role: 'agent', charts, tables,
+        text: answer || (charts.length || tables.length ? '' : 'The agent returned no answer. Try rephrasing the question.'),
+        src: got ? this.sourceLink(question, this.answerFields(msgs, tables), asked) : null,
+      }];
+    } catch (err) {
+      const msg = err?.message || (typeof err === 'object' ? JSON.stringify(err) : String(err));
+      const denied = /not found|forbidden|permission|40[34]/i.test(msg);
+      this.chat = [...this.chat, { role: 'error', text: denied ? `You don't have access to the Ask the data agent yet. Ask the dashboard owner to share it with you. (${msg})` : `Could not get an answer: ${msg}` }];
+    } finally {
+      this.chatBusy = false;
+      this.updateComplete.then(() => {
+        const log = this.querySelector('.ss-chat-log');
+        if (log) log.scrollTop = 0;
+      });
+    }
+  }
+
+  newChat() {
+    this.chat = [];
+    this.conversationId = null;
+  }
+
+  // Question + answer pairs, newest pair first, so the latest answer sits right under the input box.
+  exchanges() {
+    const groups = [];
+    for (const m of this.chat) {
+      if (m.role === 'user' || !groups.length) groups.push([]);
+      groups[groups.length - 1].push(m);
+    }
+    return groups.reverse().flat();
+  }
+
+  renderAsk() {
+    if (!this.constructor.askHooks) {
+      return html`<div class="ss-vhead"><h1>✦ Ask the data</h1><p>Answers come from Gemini in Looker and use the selection in the filter bar. Each answer links to the tab that shows the number, with the same filters.</p></div>
+        <article class="ss-tile ss-ph c12"><div class="ss-empty" role="status"><b>Chat with Gemini is coming soon. It will run when this dashboard is published as a Looker extension.</b></div></article>`;
+    }
+    this.readAgentName();
+    return html`<div class="ss-vhead"><h1>✦ Ask the data</h1><p>Answers come from Gemini in Looker and use the selection in the filter bar. Each answer links to the tab that shows the number, with the same filters.</p></div>
+      <div class="ss-chat">
+        <div class="ss-chat-bar">
+          <div class="ss-chat-ctx"><span>${this.chatSummary()}</span>
+            <details><summary>Show context sent to the agent</summary><code>${this.chatContext()}</code></details></div>
+          <button class="ss-btn" @click=${() => this.newChat()} ?disabled=${this.chatBusy}>New chat</button>
+        </div>
+        <form class="ss-chat-input" @submit=${(e) => { e.preventDefault(); this.ask(this.draft); }}>
+          <textarea rows="2" placeholder="Ask a question about spend, conversions, CPA, impression share…" .value=${this.draft}
+            @input=${(e) => { this.draft = e.target.value; }}
+            @keydown=${(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.ask(this.draft); } }}></textarea>
+          <button type="button" @click=${() => this.ask(this.draft)} ?disabled=${this.chatBusy || !this.draft.trim()}>Send</button>
+        </form>
+        <div class="ss-chat-log">
+          ${this.chat.length ? nothing : html`
+            <div class="ss-chat-empty">
+              <div>Ask anything about ${BRAND.clientName}’s cross-channel performance (${PUBLISHERS_TEXT}). For example:</div>
+              <div class="ss-chat-sugg">${ASK_SUGGESTIONS.map((q) => html`<button class="ss-chip-btn" @click=${() => this.ask(q)}>${q}</button>`)}</div>
+            </div>`}
+          ${this.chatBusy ? html`<div class="ss-msg agent"><div class="ss-typing">Thinking… the agent runs queries before answering, this can take about a minute.</div></div>` : nothing}
+          ${this.exchanges().map((m) => m.role === 'user'
+    ? html`<div class="ss-msg user"><div>${m.text}</div></div>`
+    : html`<div class="ss-msg ${m.role}"><div>
+                ${m.text ? html`<div class="ss-md" .innerHTML=${m.role === 'agent' ? markdown(m.text) : mdEscape(m.text)}></div>` : nothing}
+                ${(m.charts || []).map((spec) => html`<div class="ss-vega" .spec=${spec}></div>`)}
+                ${(m.tables || []).map((t) => html`
+                  <details class="ss-data" ?open=${!(m.charts || []).length && t.rows.length <= 15}>
+                    <summary>Data: ${t.name || 'query result'} (${t.rows.length} row${t.rows.length === 1 ? '' : 's'})</summary>
+                    <div class="ss-table-wrap"><table>
+                      <tr>${t.fields.map((fl) => html`<th>${fl.label}</th>`)}</tr>
+                      ${t.rows.slice(0, 200).map((r) => html`<tr>${t.fields.map((fl) => html`<td>${r[fl.name] ?? ''}</td>`)}</tr>`)}
+                    </table></div>
+                  </details>`)}
+                ${m.src ? html`<a class="ss-link ss-srclink" href=${m.src.url} title="Opens that tab here with the same filters; copy the link to share it"
+                  @click=${(e) => { e.preventDefault(); this.openSource(m.src); }}>${m.src.text} →</a>` : nothing}
+              </div></div>`)}
+        </div>
+        <p class="ss-cap">Answers come from Gemini in Looker and can be wrong: check key numbers against the Overview tab.</p>
+      </div>`;
+  }
+
+  // ===== end ASK THE DATA (methods) =====
+
   render() {
     this.setAttribute('data-theme', this.dark ? 'dark' : 'light');
     if (this.isDark !== this.dark) this.isDark = this.dark;
     if (this.boot === 'loading') return html`${this.styles()}${this.extraStyles()}<div class="ss-bg" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="ss-shell"><div class="ss-sk">Loading Campaign Deep Dive…</div></div>`;
     if (this.boot.startsWith('error')) return html`${this.styles()}${this.extraStyles()}<div class="ss-shell"><div class="ss-empty" role="alert"><b>The app could not start.</b><span>${this.boot}</span></div></div>`;
-    const tabs = [['overview', 'Overview'], ['period', 'Performance by period'], ['deep', 'Campaign Deep Dive'], ['strategic', 'Strategic']];
+    const tabs = [['overview', 'Overview'], ['period', 'Performance by period'], ['deep', 'Campaign Deep Dive'], ['strategic', 'Strategic'], ...(SHOW_ASK ? [['ask', '✦ Ask the data']] : [])];
     return html`${this.styles()}${this.extraStyles()}<div class="ss-bg" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div class="ss-shell">
         <header class="ss-top">
@@ -4178,7 +4532,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
           <button class="ss-theme" type="button" aria-pressed=${this.dark ? 'true' : 'false'} title=${`Switch to ${this.dark ? 'light' : 'dark'} mode`} @click=${() => this.toggleTheme()}><span aria-hidden="true" .innerHTML=${this.dark ? ICON_SUN : ICON_MOON}></span><span class="ss-sr">Dark mode</span></button>
         </header>
         ${this.renderFilters()}
-        <main>${this.tab === 'overview' ? this.renderOverview() : this.tab === 'period' ? this.renderPeriod() : this.tab === 'deep' ? this.renderDeep() : this.renderStrategic()}</main>
+        <main>${this.tab === 'overview' ? this.renderOverview() : this.tab === 'period' ? this.renderPeriod() : this.tab === 'deep' ? this.renderDeep() : this.tab === 'ask' && SHOW_ASK ? this.renderAsk() : this.renderStrategic()}</main>
         ${this.renderFootnote()}
       </div>${this.renderMenu()}${this.renderModal()}<div class="ss-tipfloat" aria-hidden="true"></div>`;
   }
