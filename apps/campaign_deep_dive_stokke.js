@@ -1142,6 +1142,194 @@ const SRC_TEXT = [
   ['deep', /\b(campaigns?|ad ?groups?|keywords?|search terms?|devices?|match types?|campaign types?)\b/i],
   ['strategic', /\b(segments?|metric sets?|publishers?|media channels?|channels?|platforms?|positions?|meta|linkedin|reddit|dv360|google ads|microsoft ads)\b/i],
 ];
+// ===== Answer scope (Ask the data links): the agent's MAIN query, read back as this app's state =====
+// Shared block, identical in the Pacing and Campaign Deep Dive apps; each app's answerScope() maps the result onto its own
+// filter bar. Nothing here is client-specific: fields are matched by their base name, conversions through the app's own
+// groups and the client's real "Publisher / Conversion_Type" pairs.
+const AS_DAY = 86400000;
+const AS_GRAIN = { date_date: 'Day', week_start_date: 'Week', date_week: 'Week', date_month: 'Month', date_quarter: 'Quarter' };
+const AS_GRAIN_WORD = { Day: 'Daily', Week: 'Weekly', Month: 'Monthly', Quarter: 'Quarterly' };
+const AS_CONV_F = ['total_conversions_filtered', 'cpa_filtered', 'conversion_rate_filtered', 'total_revenue_filtered', 'roas_filtered'];
+const AS_CONV_ALL = ['total_conversions_measure', 'cpa', 'conversion_rate', 'roas'];
+const asBase = n => String(n || '').toLowerCase().split('.').pop();
+// "2026-12-01", "2026-12" or "2026-12-01 00:00:00" -> UTC day (ms); null otherwise.
+const asDay = v => {
+  const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(String(v == null ? '' : (v.value ?? v)));
+  return m ? Date.UTC(+m[1], +m[2] - 1, m[3] ? +m[3] : 1) : null;
+};
+// A Looker string filter -> its exact values (comma separated, ^ escapes); null when it uses a wildcard (%), a negation
+// (leading -) or NULL / EMPTY: those cannot be shown as a picker selection.
+const asList = v => {
+  const out = [];
+  let cur = '';
+  let esc = false;
+  for (const ch of String(v == null ? '' : v)) {
+    if (esc) { cur += ch; esc = false; continue; }
+    if (ch === '^') { esc = true; continue; }
+    if (ch === '%') return null;
+    if (ch === '-' && !cur.trim()) return null;
+    if (ch === ',') { out.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  out.push(cur);
+  const vals = out.map(x => x.trim()).filter(Boolean);
+  return !vals.length || vals.some(x => /^(NULL|EMPTY)$/i.test(x)) ? null : vals;
+};
+const asFilters = fl => {
+  const o = {};
+  if (Array.isArray(fl)) fl.forEach(x => { if (x && x.field) o[x.field] = x.value; });
+  else if (fl && typeof fl === 'object') Object.assign(o, fl);
+  return o;
+};
+const asFilter = (q, base) => { const k = Object.keys(q.filters).find(x => asBase(x) === base); return k == null ? undefined : q.filters[k]; };
+// Every Looker query of a chat response, each with its result (rows, display names) when the response carries one.
+const asQueries = msgs => {
+  const qs = [];
+  msgs.forEach(m => {
+    const d = (m && m.data) || {};
+    const q = (d.query && d.query.looker) || d.generatedLookerQuery || d.lookerQuery;
+    if (q && Array.isArray(q.fields)) {
+      qs.push({ name: (d.query && d.query.name) || q.name || '', fields: q.fields.map(x => (typeof x === 'string' ? x : x && x.name)).filter(Boolean),
+        filters: asFilters(q.filters), sorts: Array.isArray(q.sorts) ? q.sorts : [], result: null });
+    }
+    const r = d.result;
+    if (r && Array.isArray(r.data)) {
+      const t = [...qs].reverse().find(x => !x.result && (!r.name || !x.name || x.name === r.name));
+      if (t) t.result = { rows: r.data, names: Object.fromEntries(((r.schema && r.schema.fields) || []).map(fl => [fl.name, fl.displayName || fl.name])) };
+    }
+  });
+  return qs;
+};
+// The data fields a Vega-Lite chart draws (encodings of the spec and of its layers).
+const asChartFields = spec => {
+  const out = new Set();
+  const walk = o => {
+    if (Array.isArray(o)) { o.forEach(walk); return; }
+    if (!o || typeof o !== 'object') return;
+    Object.entries(o).forEach(([k, v]) => {
+      if (k === 'data' || k === 'datasets') return;
+      if (k === 'encoding' && v && typeof v === 'object') Object.values(v).forEach(c => (Array.isArray(c) ? c : [c]).forEach(x => { if (x && typeof x.field === 'string') out.add(x.field); }));
+      else walk(v);
+    });
+  };
+  walk(spec);
+  return [...out];
+};
+// The main query: the one the chart is drawn from; else the first with a date dimension; else the first. A query with no
+// date filter does not count when another query with the same fields has one (the agent re-ran it with the period).
+const asMain = (all, charts) => {
+  const sig = x => [...x.fields].sort().join('|');
+  const qs = all.filter(x => asFilter(x, 'date_date') != null || !all.some(y => y !== x && sig(y) === sig(x) && asFilter(y, 'date_date') != null));
+  const cf = (charts || []).flatMap(asChartFields);
+  if (cf.length) {
+    const q = qs.find(x => x.result && cf.every(n => Object.values(x.result.names).includes(n) || n in x.result.names));
+    if (q) return q;
+  }
+  return qs.find(x => x.fields.some(n => AS_GRAIN[asBase(n)])) || qs[0] || null;
+};
+// A Looker date filter -> inclusive [start, end] UTC days. `today` is the day Looker evaluates relative filters on.
+// "A to B" excludes B. Unknown forms -> null.
+const asWindow = (v, today) => {
+  const s = String(v == null ? '' : v).trim().toLowerCase();
+  const mon = t => t - ((new Date(t).getUTCDay() + 6) % 7) * AS_DAY;
+  const ym = (t, k, mul) => { const d = new Date(t); const m0 = mul === 3 ? Math.floor(d.getUTCMonth() / 3) * 3 : d.getUTCMonth(); return Date.UTC(d.getUTCFullYear(), m0 + k * mul, 1); };
+  const start = (u, t, k) => (u === 'day' ? t + k * AS_DAY : u === 'week' ? mon(t) + 7 * k * AS_DAY : u === 'month' ? ym(t, k, 1)
+    : u === 'quarter' ? ym(t, k, 3) : Date.UTC(new Date(t).getUTCFullYear() + k, 0, 1));
+  let m;
+  if ((m = /^(\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})$/.exec(s))) return [asDay(m[1]), asDay(m[2]) - AS_DAY];
+  if ((m = /^(\d{4}-\d{2}-\d{2})$/.exec(s))) return [asDay(m[1]), asDay(m[1])];
+  if ((m = /^(\d+) (day|week|month|quarter|year)s? ago for (\d+) (day|week|month|quarter|year)s?$/.exec(s)) && m[2] === m[4]) {
+    return [start(m[2], today, -m[1]), start(m[2], today, -m[1] + +m[3]) - AS_DAY];
+  }
+  if ((m = /^(?:last )?(\d+) (day|week|month|quarter|year)s?$/.exec(s))) return [start(m[2], today, -(m[1] - 1)), today];
+  if ((m = /^(this|last|previous) (day|week|month|quarter|year)$/.exec(s))) {
+    return m[1] === 'this' ? [start(m[2], today, 0), today] : [start(m[2], today, -1), start(m[2], today, 0) - AS_DAY];
+  }
+  if (s === 'today') return [today, today];
+  if (s === 'yesterday') return [today - AS_DAY, today - AS_DAY];
+  return null;
+};
+// The window the result rows cover (date dimension min and max, plus the length of the last bucket).
+const asRowsWindow = (q, dim, grain) => {
+  if (!dim || !q.result || !q.result.rows.length) return null;
+  const ds = q.result.rows.map(r => asDay(r[dim])).filter(x => x != null);
+  if (!ds.length) return null;
+  const a = Math.min(...ds);
+  const b = Math.max(...ds);
+  const d = new Date(b);
+  const e = grain === 'Week' ? b + 6 * AS_DAY : grain === 'Month' ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)
+    : grain === 'Quarter' ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 3, 0) : b;
+  return [a, e];
+};
+// The query's window: its date filter, unless the rows it returned fall outside it (then the rows win: they are what the
+// agent saw). Null when the query has neither.
+const asQueryWindow = (q, today) => {
+  const dim = q.fields.find(n => AS_GRAIN[asBase(n)]);
+  const grain = dim ? AS_GRAIN[asBase(dim)] : null;
+  const dv = asFilter(q, 'date_date');
+  let w = dv != null ? asWindow(dv, today) : null;
+  const rw = asRowsWindow(q, dim, grain);
+  if (rw && (!w || rw[0] < w[0] || rw[1] > w[1])) w = rw;
+  return { w, grain, dv };
+};
+// The conversion the main query counts: { keys } exact pairs, { all } every conversion, { none } no conversion measure,
+// { bad } a filter that cannot be shown here. Names (conversion_type_filter) become the pairs that carry them.
+const asConv = (q, allKeys) => {
+  const ms = q.fields.map(asBase);
+  const named = v => { const l = asList(v); if (!l) return null; const n = l.filter(x => !/ Metrics$/.test(x)); return allKeys.filter(k => n.includes(k.slice(k.indexOf(' / ') + 3))).sort(); };
+  const kf = asFilter(q, 'conversion_key_filter') ?? asFilter(q, 'conversion_key');
+  if (kf != null) { const l = asList(kf); return l ? { keys: [...new Set(l)].sort() } : { bad: `conversion filter "${kf}"` }; }
+  const tf = asFilter(q, 'conversion_type_filter') ?? asFilter(q, 'conversion_type');
+  if (tf != null) { const ks = named(tf); return ks && ks.length ? { keys: ks } : { bad: `conversion "${tf}"` }; }
+  if (ms.some(n => AS_CONV_F.includes(n) || AS_CONV_ALL.includes(n))) return { all: true };
+  return { none: true };
+};
+// The filter of a query on one field as ONE exact value: { v } / { bad } / {} when the query does not filter it.
+const asOne = (q, base) => {
+  const v = asFilter(q, base);
+  if (v == null || v === '') return {};
+  const l = asList(v);
+  return l && l.length === 1 ? { v: l[0] } : { bad: String(v), list: l };
+};
+const asSameSet = (x, y) => x.length === y.length && [...x].sort().every((k, i) => k === [...y].sort()[i]);
+// Chart titles only: axis, legend and encoding titles that show a measure's Looker label get the app's metric word
+// (CPL / Leads for the Leads conversion, CPA / Conversions otherwise). Field names and data are never changed.
+const asRelabel = (spec, map) => {
+  if (!spec || typeof spec !== 'object' || !map || !Object.keys(map).length) return spec;
+  const fix = t => (typeof t === 'string' && map[t] ? map[t] : t);
+  const chan = c => {
+    if (!c || typeof c !== 'object') return c;
+    const o = { ...c };
+    if (typeof o.title === 'string') o.title = fix(o.title);
+    else if (o.title === undefined && typeof o.field === 'string' && map[o.field]) o.title = map[o.field];
+    if (o.axis && typeof o.axis === 'object' && typeof o.axis.title === 'string') o.axis = { ...o.axis, title: fix(o.axis.title) };
+    if (o.legend && typeof o.legend === 'object' && typeof o.legend.title === 'string') o.legend = { ...o.legend, title: fix(o.legend.title) };
+    return o;
+  };
+  const walk = o => {
+    if (Array.isArray(o)) return o.map(walk);
+    if (!o || typeof o !== 'object') return o;
+    const out = {};
+    Object.entries(o).forEach(([k, v]) => {
+      if (k === 'data' || k === 'datasets') out[k] = v;
+      else if (k === 'encoding' && v && typeof v === 'object') out[k] = Object.fromEntries(Object.entries(v).map(([ck, cv]) => [ck, Array.isArray(cv) ? cv.map(chan) : chan(cv)]));
+      else out[k] = walk(v);
+    });
+    return out;
+  };
+  return walk(spec);
+};
+// Display names of the conversion measures in the answer's results -> the app's words.
+const asChartWords = (qs, lead) => {
+  const map = {};
+  qs.forEach(q => Object.entries((q.result && q.result.names) || {}).forEach(([n, l]) => {
+    const b = asBase(n);
+    const w = b === 'cpa_filtered' ? (lead ? 'CPL' : 'CPA') : b === 'total_conversions_filtered' ? (lead ? 'Leads' : 'Conversions') : null;
+    if (w && l !== w) map[l] = w;
+  }));
+  return map;
+};
+const asToday = () => { const n = new Date(); return Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()); };
 // Shown until the agent's own name is read from the API (and if that read fails).
 const AGENT_NAME = "Ask the data – Stokke – Campaign Deep Dive";
 const ASK_SUGGESTIONS = [
@@ -4328,16 +4516,125 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     return { tab, applied: a, text: `See it in ${parts.join(' · ')}`, url: ASK_HREF };
   }
 
-  // Same window: switch tab and apply the answer's selection (the filter bar the question was asked with).
+  // The link's target from the agent's MAIN query (see "Answer scope"): tab, filter bar, grain, campaign focus, and the
+  // label of what is applied. Whatever the query used that this app cannot show is listed as not applied. Null when the
+  // response has no query or cannot be read: the link then keeps the selection the question was asked with.
+  answerScope(question, msgs, asked, charts) {
+    try {
+      const qs = asQueries(msgs);
+      const q = asMain(qs, charts);
+      if (!q) return null;
+      const a = asked.applied;
+      const meta = this.meta;
+      const ap = structuredClone(a);
+      const vc = {};
+      const skipped = [];
+      const notes = [];
+      let focus = null;
+      const today = asToday();
+      // Period: the query's window (rows win over the filter), as a preset when it is one, else a custom range.
+      const { w, grain, dv } = asQueryWindow(q, today);
+      if (w) {
+        const s = Math.max(w[0], meta.dataMin);
+        const e = Math.min(w[1], meta.dataEnd);
+        if (s <= e) {
+          const P = strPresets(meta.dataEnd);
+          const k = Object.keys(P).find(x => Math.max(P[x].s, meta.dataMin) === s && P[x].e === e);
+          Object.assign(ap, k ? { range: k, cs: null, ce: null } : { range: 'custom', cs: s, ce: e });
+          // Comparison: another query of the answer on the window right before, or one year before.
+          const ws = qs.filter(x => x !== q).map(x => asQueryWindow(x, today).w).filter(Boolean);
+          if (ws.some(x => x[1] === s - AS_DAY)) ap.compare = 'prev';
+          else if (ws.some(x => Math.abs(x[0] - (s - 364 * AS_DAY)) <= AS_DAY || new Date(x[0]).getUTCFullYear() === new Date(s).getUTCFullYear() - 1 && Math.abs(x[0] + 365 * AS_DAY - s) <= AS_DAY)) ap.compare = 'yoy';
+        } else skipped.push('period (outside the data)');
+      } else if (dv != null) skipped.push(`period "${dv}"`);
+      // Conversion 1: one of this app's groups when the pairs are exactly that group, else the exact actions.
+      const cv = asConv(q, this.opts.actKeys);
+      if (cv.keys) {
+        const g = CONVERSION_OPTIONS.map(o => o.v).find(v => { const k = this.convGroupKeys(v); return k.length && asSameSet(k, cv.keys); });
+        const known = cv.keys.filter(k => this.opts.actKeys.includes(k));
+        const sel = g || (known.length ? known : null);
+        if (known.length < cv.keys.length && !g) skipped.push(`conversion actions not in the data: ${cv.keys.filter(k => !known.includes(k)).join(', ')}`);
+        if (sel) {
+          if (!cpEmpty(a.c2) && cpSame(sel, a.c2) && !cpSame(sel, a.c1)) { ap.c1 = sel; ap.c2 = null; } else ap.c1 = sel;
+        }
+      } else if (cv.all) skipped.push('all conversions (not a conversion option here)');
+      else if (cv.bad) skipped.push(cv.bad);
+      // Filter bar: the query's value, or none when the query does not filter that field (its numbers include everything).
+      [['mc', 'media_channel', this.opts.mcs, 'Channel'], ['pub', 'publisher', this.opts.pubs, 'Publisher'], ['ctype', 'channel', this.opts.ctypes, 'Campaign type'],
+        ['dev', 'device_group', this.opts.devs, 'Device']].forEach(([k, base, list, l]) => {
+        const o = asOne(q, base);
+        if (o.v != null && (list || []).includes(o.v)) ap[k] = o.v;
+        else { ap[k] = ''; if (o.v != null || o.bad) skipped.push(`${l} "${o.v ?? o.bad}"`); }
+      });
+      // Campaign: the campaign-name filters of the question when the query used exactly their campaigns; one campaign
+      // becomes the Campaign Deep Dive focus; anything else is listed.
+      const cq = asFilter(q, 'campaign');
+      if (cq == null || cq === '') ap.pos = {};
+      else {
+        const l = asList(cq);
+        const tc = this.taxCamps(a);
+        if (l && tc && asSameSet(l, tc)) ap.pos = a.pos;
+        else {
+          ap.pos = {};
+          if (l && l.length === 1 && this.opts.camps.includes(l[0])) focus = l[0];
+          else skipped.push(l && l.length > 1 ? `${l.length} campaigns` : `campaign "${cq}"`);
+        }
+      }
+      const done = new Set(['granularity', 'date_date', 'conversion_key_filter', 'conversion_key', 'conversion_type_filter', 'conversion_type', 'media_channel', 'publisher', 'channel', 'device_group', 'campaign', 'client']);
+      Object.keys(q.filters).map(asBase).filter(b => !done.has(b)).forEach(b => skipped.push(`${b.replace(/_/g, ' ')} filter`));
+      // Tab (same rules as before, on the main query) and its grain.
+      const tab = focus ? 'deep' : this.sourceTab(question, q.fields);
+      if (grain && tab === 'period') {
+        if (grain === 'Quarter') { vc.gran = 'Month'; skipped.push('quarterly grain'); } else vc.gran = grain;
+      } else if (grain && tab === 'deep') {
+        if (['Day', 'Week'].includes(grain)) vc.ddGrain = grain; else skipped.push(`${grain.toLowerCase()} grain`);
+      }
+      // What Performance by period shows for that grain: its periods end on the last day of the range.
+      const win = winOf(ap, meta);
+      if (tab === 'period' && vc.gran) {
+        const e = win.e;
+        const [y, m] = ymd(e);
+        const shown = vc.gran === 'Week' ? [lastSun(e) - 55 * DAY, lastSun(e)] : vc.gran === 'Day' ? [Date.UTC(y, m, 1), e] : [Date.UTC(y, 0, 1), e];
+        if (shown[0] !== win.s || shown[1] !== win.e) notes.push(`this tab shows ${vc.gran === 'Week' ? 'the 8 complete weeks' : vc.gran === 'Day' ? 'the days of the month' : 'the months of the year'} to ${labY(shown[1])}`);
+      }
+      const P = strPresets(meta.dataEnd);
+      const period = ap.range === 'custom' ? `${lab(win.s)}–${labY(win.e)}` : (P[ap.range] || {}).label || ap.range;
+      const parts = [TAB_LABELS[tab], period];
+      if (tab === 'period' && vc.gran) parts.push(AS_GRAIN_WORD[vc.gran]);
+      if (tab === 'deep' && vc.ddGrain && vc.ddGrain !== 'Day') parts.push(AS_GRAIN_WORD[vc.ddGrain]);
+      this.filterChips(ap).forEach(([, v]) => parts.push(v));
+      if (focus) parts.push(focus);
+      parts.push(cpLabel(ap.c1));
+      if (!cpEmpty(ap.c2)) parts.push(`Conv 2 ${cpLabel(ap.c2)}`);
+      const title = [`Applies: ${parts.slice(1).join(' · ')}${ap.compare !== 'none' ? ` (vs ${ap.compare === 'yoy' ? 'last year' : 'previous period'})` : ''}.`,
+        ...(notes.length ? [`Note: ${notes.join('; ')}.`] : []), ...(skipped.length ? [`Not applied: ${skipped.join('; ')}.`] : [])].join(' ');
+      return { tab, applied: ap, vc, focus, scoped: true, text: `See it in ${parts.join(' · ')}${skipped.length ? ' (partly)' : ''}`, title, url: ASK_HREF,
+        main: { name: q.name, fields: q.fields, filters: q.filters, sorts: q.sorts } };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Chart words of an answer (see asRelabel): the app's lead rule on the conversion the link applies.
+  chartWords(msgs, applied) { return asChartWords(asQueries(msgs), cpIsLeads(applied.c1)); }
+
+  // Same window: switch tab and apply the answer's scope (or the selection the question was asked with).
   async openSource(src) {
     if (!src) return;
-    const same = JSON.stringify(src.applied) === JSON.stringify(this.applied);
+    const next = structuredClone(src.applied);
+    next.end = winOf(next, this.meta).e;
+    const same = JSON.stringify(next) === JSON.stringify(this.applied);
+    this.menu = null; this.cp = null;
+    if (src.scoped) this.vc = { ...this.vc, ...(src.vc || {}), focus: null };
     if (same) this.setTab(src.tab);
     else {
       this.tab = src.tab;
-      this.menu = null; this.cp = null;
-      this.applied = structuredClone(src.applied);
+      this.applied = next;
       await this.refresh();
+    }
+    if (src.focus) {
+      const r = ((this.d.camps && this.d.camps.rows) || []).filter(x => x.name === src.focus).sort((x, y) => ((y.m && y.m.spend) || 0) - ((x.m && x.m.spend) || 0))[0];
+      if (r) this.setFocus({ key: r.key, name: r.name, mc: r.mc, ctype: r.ctype });
     }
     try { window.scrollTo({ top: 0 }); } catch (e) { /* no window scroll */ }
   }
@@ -4348,8 +4645,8 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     const w = this.win;
     const P = strPresets(this.meta.dataEnd);
     const parts = [];
-    parts.push(`period = ${a.range === 'custom' ? 'Custom range' : (P[a.range] || {}).label || a.range} (${iso(w.s)} to ${iso(w.e)})`);
-    if (w.cmp) parts.push(`compare with ${a.compare === 'yoy' ? 'same period last year' : 'previous period'} (${iso(w.cmp[0])} to ${iso(w.cmp[1])})`);
+    parts.push(`period = ${a.range === 'custom' ? 'Custom range' : (P[a.range] || {}).label || a.range} (${iso(w.s)} to ${iso(w.e)}; Looker filter date_date = ${range(w.s, w.e)}, end date excluded)`);
+    if (w.cmp) parts.push(`compare with ${a.compare === 'yoy' ? 'same period last year' : 'previous period'} (${iso(w.cmp[0])} to ${iso(w.cmp[1])}; Looker filter date_date = ${range(w.cmp[0], w.cmp[1])})`);
     if (a.mc) parts.push(`media channel = ${a.mc}`);
     if (a.pub) parts.push(`publisher = ${a.pub}`);
     if (a.ctype) parts.push(`campaign type = ${a.ctype}`);
@@ -4365,6 +4662,11 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     };
     parts.push(`conversion = ${conv(1)}`);
     if (this.c2On) parts.push(`second conversion (Conversion 2, only when I ask about it; run it as a separate query) = ${conv(2)}`);
+    // Every other conversion option that has pairs for this client, with its exact pairs: a question that names one is
+    // filtered by exactly those pairs (and its answer maps back onto the picker).
+    const selG = [this.applied.c1, this.applied.c2].filter(cpIsGroup);
+    const others = CONVERSION_OPTIONS.filter(o => !selG.includes(o.v)).map(o => [o.l, this.convGroupKeys(o.v)]).filter(([, k]) => k.length);
+    if (others.length) parts.push(`other conversion options in this dashboard (when my question names one, filter conversion_key_filter = exactly its pairs) = ${others.map(([l, k]) => `${l}: ${k.map(lookerValue).join(',')}`).join(' | ')}`);
     return `[App context: ${parts.join('; ')}. Use this unless my question names something else.]`;
   }
 
@@ -4435,10 +4737,13 @@ export class MediaDeepDiveStokkeApp extends DataApp {
           rows: r.formattedData && r.formattedData.length === r.data.length ? r.formattedData : r.data,
         }));
       const got = !!(answer || charts.length || tables.length);
+      // The link follows the agent's main query when it can be read (answerScope), else the selection asked with.
+      const scope = got ? this.answerScope(question, msgs, asked, charts) : null;
+      const words = this.chartWords(msgs, scope ? scope.applied : asked.applied);
       this.chat = [...this.chat, {
-        role: 'agent', charts, tables,
+        role: 'agent', charts: charts.map(c => asRelabel(c, words)), tables,
         text: answer || (charts.length || tables.length ? '' : 'The agent returned no answer. Try rephrasing the question.'),
-        src: got ? this.sourceLink(question, this.answerFields(msgs, tables), asked) : null,
+        src: got ? (scope || this.sourceLink(question, this.answerFields(msgs, tables), asked)) : null,
       }];
     } catch (err) {
       const msg = err?.message || (typeof err === 'object' ? JSON.stringify(err) : String(err));
@@ -4507,7 +4812,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
                       ${t.rows.slice(0, 200).map((r) => html`<tr>${t.fields.map((fl) => html`<td>${r[fl.name] ?? ''}</td>`)}</tr>`)}
                     </table></div>
                   </details>`)}
-                ${m.src ? html`<a class="ss-link ss-srclink" href=${m.src.url} title="Opens that tab here with the same filters; copy the link to share it"
+                ${m.src ? html`<a class="ss-link ss-srclink" href=${m.src.url} title=${m.src.title || "Opens that tab here with the same filters; copy the link to share it"}
                   @click=${(e) => { e.preventDefault(); this.openSource(m.src); }}>${m.src.text} →</a>` : nothing}
               </div></div>`)}
         </div>
