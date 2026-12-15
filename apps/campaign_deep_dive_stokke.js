@@ -151,6 +151,64 @@ const chartTokens = theme => {
 
 
 const ICON_MOON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+
+// ---------- Loading state: the loader of Reporting Suite · Creative (LookML project cc_creative_mockup,
+// apps/creative-pulse/src/loader.js), replicated for this Lit app. While the app starts: the boot screen. While a data tab has
+// no data yet: a status card (DEPT mark, rotating line) and shimmering skeletons inside <main>. Never on Ask the data.
+const DEPT_MARK = '<svg viewBox="0 0 709 698" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" fill="currentColor"><path d="M708.104 301.689V396.239H508.632L670.67 514.027L616.154 591.123L453.161 472.558L516.164 666.725L427.173 697.943L375.616 539.088C371.581 526.386 369.624 512.862 369.624 499.113C369.624 440.862 404.936 378.276 468.628 353.948V343.995C404.936 319.666 369.624 257.066 369.624 198.829C369.624 185.081 371.596 171.557 375.616 158.854L427.173 0L516.164 31.218L453.161 225.385L616.154 106.819L670.67 183.915L508.632 301.704H708.104V301.689Z"/><path d="M0.239014 301.689V396.224H199.711L37.674 514.027L92.189 591.123L255.183 472.558L192.179 666.71L281.17 697.943L332.727 539.088C336.762 526.386 338.72 512.862 338.72 499.113C338.72 440.862 303.407 378.276 239.716 353.948V343.995C303.407 319.666 338.72 257.066 338.72 198.829C338.72 185.081 336.747 171.557 332.727 158.854L281.17 0L192.179 31.218L255.183 225.385L92.189 106.819L37.674 183.915L199.711 301.704H0.239014V301.689Z"/></svg>';
+const LD_LINES = [
+  'Counting impressions across every platform…',
+  'Breaking down campaigns by publisher…',
+  'Comparing this period with the last one…',
+  'Spotting what moved the numbers…',
+  'Asking the ad platforms nicely…',
+  'Almost there, thanks for your patience…',
+];
+// Data tabs, and the loaders whose data each one shows (Ask the data is not here).
+const LD_NEEDS = {
+  overview: ['loadDaily', 'loadRoas', 'loadSnap'],
+  period: ['loadDaily', 'loadProws'],
+  deep: ['loadDaily', 'loadDdRev', 'loadCamps', 'loadFocus'],
+  strategic: ['loadStr'],
+};
+// Skeletons laid out like each tab's tiles: k = a row of KPI cards, s<n> = n of 12 columns, t = tall (chart or table).
+const LD_LAYOUT = {
+  overview: ['k', 's12 t', 's6 t', 's6 t'],
+  period: ['s12 t', 's12 t'],
+  deep: ['s12 t', 's12 t'],
+  strategic: ['k', 's12 t', 's6 t', 's6 t'],
+};
+
+// Loading state CSS (values from cc_creative_mockup: creative-pulse/src/loader.js BOOT_CSS and styles.css .loading / .card.sk),
+// with this app's tokens instead of fixed colours, so light and dark mode both follow.
+const loaderCss = T => `
+      ${T} .ss-boot { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; color: var(--ink); }
+      ${T} .ss-boot h2 { margin: 6px 0 0; font: 900 clamp(22px, 3vw, 34px)/1.05 "Arial Black", Inter, Arial, sans-serif; letter-spacing: -.02em; text-transform: uppercase; color: var(--ink); }
+      ${T} .ss-boot h2 span { color: var(--accent); }
+      ${T} .ss-boot p { margin: 0; font-size: 14px; color: var(--mut); min-height: 20px; transition: opacity .35s; }
+      ${T} .ss-boot small { color: var(--faint); font-size: 12px; }
+      ${T} .ss-boot-dots { display: flex; gap: 6px; margin-top: 4px; }
+      ${T} .ss-boot-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); opacity: .25; animation: ss-lddot 1.2s infinite; }
+      ${T} .ss-boot-dots i:nth-child(2) { animation-delay: .2s; } ${T} .ss-boot-dots i:nth-child(3) { animation-delay: .4s; }
+      ${T} .ss-ld { display: flex; align-items: center; gap: 14px; padding: 14px 18px; margin-bottom: 16px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); color: var(--ink); }
+      ${T} .ss-ld-mark, ${T} .ss-boot-mark { flex: none; display: block; color: var(--accent); animation: ss-ldspin 2.8s cubic-bezier(.6, .05, .3, 1) infinite; }
+      ${T} .ss-ld-mark { width: 34px; height: 34px; } ${T} .ss-boot-mark { width: 64px; height: 64px; }
+      ${T} .ss-ld-mark svg, ${T} .ss-boot-mark svg { width: 100%; height: 100%; display: block; }
+      ${T} .ss-ld b { font-size: 15px; color: var(--ink); }
+      ${T} .ss-ld p { margin: 2px 0 0; font-size: 13px; color: var(--mut); transition: opacity .3s; }
+      ${T} .ss-ldgrid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+      ${T} .ss-ldk { grid-column: span 12; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+      ${T} .ss-ldsk { grid-column: span 12; height: 132px; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+        background: linear-gradient(90deg, var(--card), var(--soft), var(--card)); background-size: 200% 100%; animation: ss-ldsk 1.2s infinite linear; }
+      ${T} .ss-ldk > .ss-ldsk { grid-column: auto; }
+      ${T} .ss-ldsk.t { height: 300px; }
+      ${T} .ss-ldsk.s5 { grid-column: span 5; } ${T} .ss-ldsk.s6 { grid-column: span 6; } ${T} .ss-ldsk.s7 { grid-column: span 7; }
+      @keyframes ss-ldspin { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(180deg) scale(.88); } 100% { transform: rotate(360deg) scale(1); } }
+      @keyframes ss-ldsk { to { background-position: -200% 0; } }
+      @keyframes ss-lddot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+      @media (max-width: 1100px) { ${T} .ss-ldsk.s5, ${T} .ss-ldsk.s6, ${T} .ss-ldsk.s7 { grid-column: span 12; } ${T} .ss-ldk { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media (max-width: 720px) { ${T} .ss-ldk { grid-template-columns: minmax(0, 1fr); } }
+      @media (prefers-reduced-motion: reduce) { ${T} .ss-ld-mark, ${T} .ss-boot-mark, ${T} .ss-ldsk, ${T} .ss-boot-dots i { animation: none; } }`;
 const ICON_SUN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
 
 const DAY = 86400000;
@@ -1470,6 +1528,8 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     this.conversationId = null;
     this.agentName = AGENT_NAME;
     this.agentNameRead = false;
+    // Loading state: loader name -> the run that shows the loader card for it (run(..., true)). Only the card reads it.
+    this.ldPend = new Map();
     try { this.dark = new URLSearchParams(window.location.search).get('theme') === 'dark'; } catch (e) { /* stays light */ }
   }
 
@@ -1574,6 +1634,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     window.removeEventListener('scroll', this._fbScroll, { capture: true });
     window.removeEventListener('resize', this._fbScroll);
     cancelAnimationFrame(this._fbRaf);
+    this.ldStop();
     super.disconnectedCallback();
   }
 
@@ -1899,7 +1960,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     const tok = (this.tok += 1);
     const dt = (this.dtok += 1);
     this.d = {};
-    await this.run(tok, dt, ['loadDaily', 'loadRoas', 'loadDdRev', 'loadSnap', 'loadCamps', 'loadFocus', 'loadProws', 'loadConvVol', ...(this.tab === 'strategic' ? ['loadStr'] : [])]);
+    await this.run(tok, dt, ['loadDaily', 'loadRoas', 'loadDdRev', 'loadSnap', 'loadCamps', 'loadFocus', 'loadProws', 'loadConvVol', ...(this.tab === 'strategic' ? ['loadStr'] : [])], true);
   }
 
   // Campaign Deep Dive only (period or focus change); the daily data stays.
@@ -1909,16 +1970,20 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     delete err.loadCamps;
     delete err.loadFocus;
     this.setD({ err, camps: null, focus: null });
-    await this.run(this.tok, dt, ['loadCamps', 'loadFocus']);
+    await this.run(this.tok, dt, ['loadCamps', 'loadFocus'], true);
   }
 
-  async run(tok, dt, names) {
+  // ld: show the loader card on the tabs these loaders feed until each has finished (first load, filter and focus changes).
+  async run(tok, dt, names, ld = false) {
+    const lg = ld ? (this._ldGen = (this._ldGen || 0) + 1) : 0;
+    if (lg) names.forEach(n => this.ldPend.set(n, lg));
+    const ldDone = n => { if (lg && this.ldPend.get(n) === lg) { this.ldPend.delete(n); this.requestUpdate(); } };
     this.busy += 1;
     try {
       await Promise.all(names.map(n => this[n](tok, dt).catch(e => {
         if (tok === this.tok) this.setD({ err: { ...(this.d.err || {}), [n]: String(e.message || e).slice(0, 220) } });
-      })));
-    } finally { this.busy -= 1; }
+      }).finally(() => ldDone(n))));
+    } finally { this.busy -= 1; if (lg) names.forEach(ldDone); }
   }
 
   stale(tok, dt) { return tok !== this.tok || (dt != null && dt !== this.dtok); }
@@ -2207,7 +2272,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     this.tab = k;
     this.menu = null;
     // Strategic loads on first visit, and again after a filter change made on another tab (refresh clears d).
-    if (k === 'strategic' && !this.d.str && !this.d.strLoading) this.reloadStr();
+    if (k === 'strategic' && !this.d.str && !this.d.strLoading) this.reloadStr(true);
   }
 
   setVC(k, v) { this.vc = { ...this.vc, [k]: v }; }
@@ -3149,12 +3214,12 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     if (reload) this.reloadStr();
   }
 
-  async reloadStr() {
+  async reloadStr(ld = false) {
     const err = { ...(this.d.err || {}) };
     delete err.loadStr;
     delete err.loadSbd;
     this.setD({ err, str: null, sbd: null });
-    await this.run(this.tok, null, ['loadStr']);
+    await this.run(this.tok, null, ['loadStr'], ld);
   }
 
   // Campaign rows (campaign × media channel × publisher) for the window and the comparison, campaign × day rows for the
@@ -3699,6 +3764,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
 
   updated(changed) {
     super.updated?.(changed);
+    this.ldRotate();
     this.drawCharts();
     this.fbHold();
     // Ask the data (ported from reporting-suite-checkr): Vega-Lite charts from the agent, drawn once in the DOM.
@@ -4479,6 +4545,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
       ${T} .ss-svg .hb-cur { fill: var(--c-primary); } ${T} .ss-svg .hbl { font-size: 12px; fill: var(--ink2); }
       ${T} .ss-tw td.md-inc { color: var(--amber); }
       ${T} th.md-act, ${T} td.md-act { width: 34px; padding-left: 2px; padding-right: 6px; text-align: center; }
+      ${loaderCss(T)}
     </style>`;
   }
 
@@ -4822,10 +4889,69 @@ export class MediaDeepDiveStokkeApp extends DataApp {
 
   // ===== end ASK THE DATA (methods) =====
 
+
+  // ---------- Loading state (see LD_LINES): boot screen, and the status card + skeletons of a data tab with no data yet.
+  renderBoot(name) {
+    return html`<div class="ss-boot" role="status" aria-live="polite">
+      <span class="ss-boot-mark" aria-hidden="true" .innerHTML=${DEPT_MARK}></span>
+      <h2>Loading <span>beautiful insights</span><br>for you</h2>
+      <p class="ss-ldline" .textContent=${LD_LINES[0]}></p>
+      <div class="ss-boot-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+      <small>${name} · this can take a few seconds, please be patient</small>
+    </div>`;
+  }
+
+  renderLoader(t) {
+    const sk = (LD_LAYOUT[t] || []).map(c => (c === 'k'
+      ? html`<div class="ss-ldk"><div class="ss-ldsk"></div><div class="ss-ldsk"></div><div class="ss-ldsk"></div><div class="ss-ldsk"></div></div>`
+      : html`<div class="ss-ldsk ${c}"></div>`));
+    return html`<section class="ss-ldview" aria-busy="true">
+      <div class="ss-ld" role="status" aria-live="polite"><span class="ss-ld-mark" aria-hidden="true" .innerHTML=${DEPT_MARK}></span>
+        <div><b>Loading beautiful insights for you…</b><p class="ss-ldline" .textContent=${LD_LINES[0]}></p></div></div>
+      <div class="ss-ldgrid" aria-hidden="true">${sk}</div>
+    </section>`;
+  }
+
+  // The sub-line rotates every 2.5 s (300 ms fade), like the reference. Called from updated(): it starts when a loader
+  // line is on screen, restarts on a new line or tab, and stops (no interval left) as soon as the line is gone.
+  ldRotate() {
+    const p = this.querySelector('.ss-ldline');
+    const key = p ? `${this.boot}|${this.tab}` : null;
+    if (p === this._ldP && key === this._ldKey) return;
+    this.ldStop();
+    if (!p) return;
+    this._ldP = p;
+    this._ldKey = key;
+    let i = 0;
+    p.textContent = LD_LINES[0];
+    p.style.opacity = '1';
+    this._ldTimer = setInterval(() => {
+      if (!p.isConnected) { this.ldStop(); return; }
+      p.style.opacity = '0';
+      this._ldFade = setTimeout(() => { i = (i + 1) % LD_LINES.length; p.textContent = LD_LINES[i]; p.style.opacity = '1'; }, 300);
+    }, 2500);
+  }
+
+  ldStop() {
+    clearInterval(this._ldTimer);
+    clearTimeout(this._ldFade);
+    this._ldTimer = null;
+    this._ldFade = null;
+    this._ldP = null;
+    this._ldKey = null;
+  }
+
+  // The loader shows on a data tab while a loader of that tab, started by a run that shows it (first load, a filter or focus
+  // change, the first visit to Strategic), has not finished. Never on Ask the data.
+  ldShow() {
+    const n = LD_NEEDS[this.tab];
+    return !!n && n.some(k => this.ldPend.has(k));
+  }
+
   render() {
     this.setAttribute('data-theme', this.dark ? 'dark' : 'light');
     if (this.isDark !== this.dark) this.isDark = this.dark;
-    if (this.boot === 'loading') return html`${this.styles()}${this.extraStyles()}<div class="ss-bg" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="ss-shell"><div class="ss-sk">Loading Campaign Deep Dive…</div></div>`;
+    if (this.boot === 'loading') return html`${this.styles()}${this.extraStyles()}<div class="ss-bg" aria-hidden="true"><i></i><i></i><i></i><i></i></div>${this.renderBoot('Campaign Deep Dive')}`;
     if (this.boot.startsWith('error')) return html`${this.styles()}${this.extraStyles()}<div class="ss-shell"><div class="ss-empty" role="alert"><b>The app could not start.</b><span>${this.boot}</span></div></div>`;
     const tabs = [['overview', 'Overview'], ['period', 'Performance by period'], ['deep', 'Campaign Deep Dive'], ['strategic', 'Strategic'], ...(SHOW_ASK ? [['ask', '✦ Ask the data']] : [])];
     return html`${this.styles()}${this.extraStyles()}<div class="ss-bg" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -4837,7 +4963,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
           <button class="ss-theme" type="button" aria-pressed=${this.dark ? 'true' : 'false'} title=${`Switch to ${this.dark ? 'light' : 'dark'} mode`} @click=${() => this.toggleTheme()}><span aria-hidden="true" .innerHTML=${this.dark ? ICON_SUN : ICON_MOON}></span><span class="ss-sr">Dark mode</span></button>
         </header>
         ${this.renderFilters()}
-        <main>${this.tab === 'overview' ? this.renderOverview() : this.tab === 'period' ? this.renderPeriod() : this.tab === 'deep' ? this.renderDeep() : this.tab === 'ask' && SHOW_ASK ? this.renderAsk() : this.renderStrategic()}</main>
+        <main>${this.ldShow() ? this.renderLoader(this.tab) : this.tab === 'overview' ? this.renderOverview() : this.tab === 'period' ? this.renderPeriod() : this.tab === 'deep' ? this.renderDeep() : this.tab === 'ask' && SHOW_ASK ? this.renderAsk() : this.renderStrategic()}</main>
         ${this.renderFootnote()}
       </div>${this.renderMenu()}${this.renderModal()}<div class="ss-tipfloat" aria-hidden="true"></div>`;
   }
