@@ -1,6 +1,6 @@
 /**
  * @title Campaign Deep Dive – Stokke
- * @description Cross-channel daily, weekly and monthly performance for Stokke's media teams (DTB-127): Overview, Performance by period and Campaign Deep Dive, Leads by default. Reads the explore stokke_pacing_looker_dtable of the stokke_pacing model.
+ * @description Cross-channel daily, weekly and monthly performance for Stokke's media teams (DTB-127): Overview, Performance by period and Campaign Deep Dive. Reads the explore stokke_pacing_looker_dtable of the stokke_pacing model.
  * @created 2026-11-10T15:04:17-03:00
  *
  * WORKING COPY of apps/media-deep-dive-stokke/app.js (copied 2026-11-30) for the Nov 23
@@ -252,82 +252,107 @@ const warn100 = v => (!nz(v) && v > 1.0001 ? ' ⚠' : '');
 // Impression share, lost IS and click share exist only for Paid Search: no Paid Search delivery reads n/a.
 const shareF = v => (nz(v) ? 'n/a' : pct(v, 1) + warn100(v));
 
-// ===== Copied verbatim from apps/reporting-suite-stokke/app.js: conversion groups (Leads) =====
-// ---------- conversion groups (DTB-121, cross-channel)
-// DRAFT, ours, documented: this is a stop-gap until John's conversion taxonomy replaces it.
-// Each publisher defines conversions very differently (DV360 floodlights ~2.2M a month, Reddit page visits ~29k),
-// so the default is a group of comparable actions instead of every conversion row.
-// "Leads" = a Conversion_Type whose name contains "lead" (any case, any publisher), plus the DV360 actions below.
-// The group is resolved to exact "Publisher / Conversion_Type" keys found in the explore and sent through
-// conversion_key_filter (LookML, additive), so one action can count on one publisher and not on another.
-const CONVERSION_GROUPS = {
-  leads: {
-    label: 'Leads',
-    include: [/lead/i], // includes Google "HubSpot - Lead" (to be confirmed with John)
-    // Publisher-specific additions. DV360 "Contact Success" is deliberately left out.
-    publisherInclude: { DV360: [/^Contact Sales$/i, /^Get a Quote Form Submit/i] },
-    // Publisher-specific exclusions. Facebook Ads reports "All Lead" next to "Lead" and "Personal Check Lead", so it is
-    // a roll-up there and is left out to avoid double counting. The LinkedIn "All Lead" stays in: it is the only LinkedIn
-    // lead action with data, so nothing is counted twice.
-    publisherExclude: { 'Facebook Ads': [/^all lead$/i] },
-  },
-};
-const LEADS = '@leads';
-const LEADS_DRAFT_NOTE = 'Leads is a draft definition, pending the agreed conversion taxonomy.';
-// Status badges for these volumes stay neutral: more or less of them is neither good nor bad on its own.
-const NEUTRAL_STATUS = ['spend', 'clicks', 'imps']; // value of the conversion selector for CONVERSION_GROUPS.leads
+// ===== CONVERSIONS (shared block: identical in the Pacing and Campaign Deep Dive apps; Fede, 2026-12-18) =====
+// No grouping. The Conversion selector lists every conversion type in the client's data: the distinct conversion_type
+// of the explore, except the metric rows in CONV_EXCLUDE, and only the types with conversions (zero-volume types are
+// hidden). Both apps build the list from the same all-time query (publisher, conversion_type, total_conversions_measure),
+// so they show the same types, sorted by name.
+// A selection is a list of type names; several are added together, overlapping types too (e.g. Lead and All Lead).
+// It is sent through conversion_key_filter as every "Publisher / Conversion_Type" pair of the selected types, each one
+// an exact value (convEsc): the same rows as conversion_type_filter = those types, and the agents' rule ("filter
+// conversion_key_filter by the exact pairs of the app context") still holds. An empty selection never falls back to
+// every conversion. The default (convDefault, computed once at boot; the user's choice is kept when the period changes):
+// the client's default types (CLIENT_DEFAULT_CONV) that are in the list; if none of them is, the type with the most
+// conversions in the period the app opens on.
+const CLIENT_DEFAULT_CONV = ["Stokke.com - GTM - Purchase", "DEPT_US Purchase_PL_Unique"]; // conversion type names; [] = no client default
+const CONV_EXCLUDE = ['Static Metrics', 'Keyword Metrics', 'Search Term Metrics'];
+const convTypeOk = t => t != null && t !== '' && !CONV_EXCLUDE.includes(t);
 const convKey = (pub, type) => `${pub} / ${type}`; // matches the LookML dimension conversion_key
-const inGroup = (g, type, pub) => !(g.publisherExclude[pub] || []).some(re => re.test(type))
-  && (g.include.some(re => re.test(type)) || (g.publisherInclude[pub] || []).some(re => re.test(type)));
+// One exact value in a Looker string filter: ^ , % _ " and a leading - are escaped. Looker trims filter values, so a
+// value with leading or trailing whitespace is sent as a pattern, with % in place of that whitespace.
+const convEsc = v => {
+  const s = String(v);
+  const t = s.trim();
+  const e = t.replace(/([\^,%_"])/g, '^$1').replace(/^-/, '^-');
+  return t === s ? e : `${s !== s.trimStart() ? '%' : ''}${e}${s !== s.trimEnd() ? '%' : ''}`;
+};
+const convFilter = keys => (keys.length ? keys.map(convEsc).join(',') : convEsc('(no conversion type selected)'));
+// Rows of publisher, conversion_type, total_conversions_measure (fields fp, ft, fm) -> the listed types, sorted by name:
+// [{ v: type name, pubs, keys: its exact "Publisher / Conversion_Type" pairs, vol: all-time conversions }], vol > 0 only.
+const convCatalog = (rows, fp, ft, fm) => {
+  const by = new Map();
+  rows.forEach(r => {
+    const type = r[ft];
+    const pub = r[fp];
+    if (!pub || !convTypeOk(type)) return;
+    if (!by.has(type)) by.set(type, { v: type, pubs: new Set(), keys: new Set(), vol: 0 });
+    const x = by.get(type);
+    x.pubs.add(pub);
+    x.keys.add(convKey(pub, type));
+    x.vol += Number(r[fm]) || 0;
+  });
+  return [...by.values()].filter(x => x.vol > 0)
+    .map(x => ({ v: x.v, pubs: [...x.pubs].sort(), keys: [...x.keys].sort(), vol: x.vol }))
+    .sort((a, b) => a.v.localeCompare(b.v, undefined, { sensitivity: 'base' }) || (a.v < b.v ? -1 : 1));
+};
+// Conversions per type in a period (Map type -> volume), from rows of the same three fields.
+const convVolByType = (rows, ft, fm) => {
+  const m = new Map();
+  rows.forEach(r => { const t = r[ft]; if (convTypeOk(t)) m.set(t, (m.get(t) || 0) + (Number(r[fm]) || 0)); });
+  return m;
+};
+// The default selection: the client's default types that are listed (in list order). Otherwise the listed type with the
+// most conversions in vol (ties: the first by name); when no listed type has conversions in the period, the type with the
+// most conversions overall. No types: none.
+const convDefault = (types, vol) => {
+  const cd = types.filter(t => CLIENT_DEFAULT_CONV.includes(t.v)).map(t => t.v);
+  if (cd.length) return cd;
+  let best = null;
+  types.forEach(t => { const v = vol.get(t.v) || 0; if (v > 0 && (!best || v > best.n)) best = { v: t.v, n: v }; });
+  if (!best) types.forEach(t => { if (!best || t.vol > best.n) best = { v: t.v, n: t.vol }; });
+  return best ? [best.v] : [];
+};
+// A selection checked against the listed types, in list order: unknown values (old groups such as "@leads", or a type no
+// longer in the data) are dropped, and nothing left gives def. Before the types have loaded, the selection is kept as is.
+const convSelOf = (c, types, def) => {
+  const l = Array.isArray(c) ? c : c ? [c] : [];
+  if (!types.length) return l.length ? [...l] : [...def];
+  const out = types.map(t => t.v).filter(v => l.includes(v));
+  return out.length ? out : [...def];
+};
+// The exact pairs of a selection (each pair once).
+const convPairs = (sel, types) => [...new Set(types.filter(t => sel.includes(t.v)).flatMap(t => t.keys))].sort();
+// The selection in words: the type's name when exactly one is selected, "Conversions" otherwise.
+const convWord = sel => (sel.length === 1 ? sel[0] : 'Conversions');
+const convVolTxt = v => (v >= 1e4 ? `${Math.round(v / 1e3)}K` : Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v).toLocaleString('en-US') : v.toFixed(1));
+const CONV_OVERLAP = 'If you select conversions that overlap (e.g. Lead and All Lead), they are added together.';
+// The default rule in words, for the definitions and tooltips.
+const CONV_DEFAULT_TXT = CLIENT_DEFAULT_CONV.length
+  ? `The default is ${CLIENT_DEFAULT_CONV.join(' + ')}; if it has no data, the type with the most conversions in the period the dashboard opens on.`
+  : 'The default is the type with the most conversions in the period the dashboard opens on.';
+// Answer links: the listed types that a query's exact pairs belong to. null when a pair belongs to no listed type;
+// exact = false when the types hold more pairs than the query (the query kept only some publishers of a type).
+const convTypesOfKeys = (keys, types) => {
+  const ks = [...new Set(keys)];
+  const hit = types.filter(t => t.keys.some(k => ks.includes(k)));
+  const covered = new Set(hit.flatMap(t => t.keys));
+  return ks.every(k => covered.has(k)) ? { types: hit.map(t => t.v), exact: covered.size === ks.length } : null;
+};
+// ===== end CONVERSIONS =====
+// Status badges for these volumes stay neutral: more or less of them is neither good nor bad on its own.
+const NEUTRAL_STATUS = ['spend', 'clicks', 'imps'];
 
-// ===== CONVERSION PICKER (portable; Nov 23 feedback item 8) =====================================================
-// Self-contained, meant to be copied as is into the Pacing app later (Reid asked for the same there): CONVERSION_OPTIONS
-// and inConvOption (copied verbatim from apps/reporting-suite-stokke: Pacing's groups, same names and rules), the
-// selection helpers (cp*), cpRender, and the CSS block "Conversion picker (portable)" in extraStyles.
-// A selection is ONE group value ('@leads', ...) or an ARRAY of exact "Publisher / Conversion_Type" keys (summed, each key
-// once); null = none (optional picker only). Picking a group clears the actions and vice versa.
-// Every key is sent through conversion_key_filter as an exact value (cpFilter -> exactEsc), never as a pattern.
+// ===== CONVERSION PICKER (portable; Nov 23 feedback item 8; no groups since 2026-12-18) =========================
+// A selection is a list of conversion type names (added together); null or [] = none (optional picker only).
 // Host contract, cpRender(h, id, label, sel, opt):
 //   h.cp: { id, q, draft, alignR } | null (the open picker)   h.cpSet(state | null)   h.cpToggle(id, sel)   h.info(text)
-//   h.fbCompact (compact bar: no label, the name shows when nothing is picked)   h.cpGroupKeys(v) -> exact keys of a group
-//   h.cpActions() -> [{ key, vol }] sorted by volume in the period   h.cpPeriod -> "in <period>"
-//   opt: { required, def (value when cleared), tip, onApply(sel) }
-const CONVERSION_OPTIONS = [
-  { v: LEADS, l: 'Leads' },
-  { v: '@enterprise', l: 'Enterprise leads', proposed: true, keys: ['Google Ads / Enterprise Lead', 'Microsoft Ads / Enterprise Lead'] },
-  { v: '@midmarket', l: 'Mid-market leads', proposed: true, keys: ['Google Ads / Upper Mid-Market Lead', 'Google Ads / Lower Mid-Market Lead', 'Microsoft Ads / Upper Mid-Market Lead', 'Microsoft Ads / Lower Mid-Market Lead'] },
-  { v: '@smb', l: 'SMB leads', proposed: true, keys: ['Google Ads / Micro SMB Lead', 'LinkedIn / Micro SMB Lead (HT)', 'LinkedIn / Unassisted SMB Lead (HT)'] },
-  { v: '@sales', l: 'Sales requests', proposed: true, match: { DV360: [/^Contact Sales$/i, /^Get a Quote Form Submit/i] } },
-];
-// A Leads key ("Publisher / Conversion_Type") belongs to a proposed group when it is listed or matches.
-const inConvOption = (o, key) => {
-  if (o.keys && o.keys.includes(key)) return true;
-  const i = key.indexOf(' / ');
-  const pub = key.slice(0, i);
-  return !!(o.match && (o.match[pub] || []).some(re => re.test(key.slice(i + 3))));
-};
-const PROPOSED_NOTE = 'Proposed group, pending confirmation.';
-// What each group counts, in words ("Data & definitions"), and notes on a group.
-const CP_RULES = {
-  [LEADS]: 'every conversion action whose name contains “lead” (Facebook Ads “All Lead” is left out: it is a roll-up there), plus DV360 “Contact Sales” and “Get a Quote Form Submit”.',
-  '@enterprise': 'Google Ads and Microsoft Ads “Enterprise Lead”.',
-  '@midmarket': 'Google Ads and Microsoft Ads “Upper Mid-Market Lead” and “Lower Mid-Market Lead”.',
-  '@smb': 'Google Ads “Micro SMB Lead”, LinkedIn “Micro SMB Lead (HT)” and LinkedIn “Unassisted SMB Lead (HT)”.',
-  '@sales': 'DV360 “Contact Sales” and “Get a Quote Form Submit”.',
-};
-const CP_NOTES = { '@smb': 'Google Ads “Micro SMB Lead” no longer appears: since Dec 3, 2026 the source view keeps primary conversions only (volume and value), and that action had no primary conversions.' };
-const cpIsGroup = s => typeof s === 'string' && s.startsWith('@');
+//   h.fbCompact (compact bar: no label, the name shows when nothing is picked)
+//   h.cpTypes() -> [{ v, pubs, vol }] the listed types (shared CONVERSIONS block), vol = conversions in the period
+//   h.cpPeriod -> "in <period>"     opt: { required, def (value when cleared), tip, onApply(sel) }
 const cpEmpty = s => !s || (Array.isArray(s) && !s.length);
-const cpIsLeads = s => s === LEADS;
-const cpActLabel = key => { const i = key.indexOf(' / '); return i < 0 ? key : `${key.slice(0, i)} · ${key.slice(i + 3)}`; };
-const cpLabel = s => (cpEmpty(s) ? 'None' : cpIsGroup(s) ? ((CONVERSION_OPTIONS.find(o => o.v === s) || {}).l || s) : s.length === 1 ? cpActLabel(s[0]) : `${s.length} actions`);
-const cpTip = (s, groupKeys) => (cpEmpty(s) ? 'None' : cpIsGroup(s) ? `${cpLabel(s)}: ${groupKeys(s).map(cpActLabel).join('; ') || 'no action in the data'}` : s.map(cpActLabel).join('\n'));
-const cpKeys = (s, groupKeys) => (cpEmpty(s) ? [] : cpIsGroup(s) ? groupKeys(s) : [...new Set(s)].sort());
-const cpFilter = keys => (keys.length ? keys.map(k => exactEsc(k)).join(',') : exactEsc('(no conversion action selected)'));
-const cpSame = (a, b) => JSON.stringify(cpEmpty(a) ? null : a) === JSON.stringify(cpEmpty(b) ? null : b);
-// Keys of a group: Leads = the resolved Leads keys; a proposed group = the part of Leads it lists or matches (as Pacing).
-const cpGroupKeysOf = (v, leadKeys) => { const o = CONVERSION_OPTIONS.find(x => x.v === v); return !o ? [] : v === LEADS ? leadKeys : leadKeys.filter(k => inConvOption(o, k)); };
-const cpVolTxt = v => (v >= 1e4 ? `${Math.round(v / 1e3)}K` : Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v).toLocaleString('en-US') : v.toFixed(1));
+const cpLabel = s => (cpEmpty(s) ? 'None' : s.length === 1 ? s[0] : `${s.length} conversion types`);
+const cpTip = s => (cpEmpty(s) ? 'None' : s.join('\n'));
+const cpSame = (a, b) => JSON.stringify(cpEmpty(a) ? null : [...a].sort()) === JSON.stringify(cpEmpty(b) ? null : [...b].sort());
 function cpRender(h, id, label, sel, opt) {
   const cp = h.cp && h.cp.id === id ? h.cp : null;
   const on = opt.required ? !cpSame(sel, opt.def) : !cpEmpty(sel);
@@ -336,37 +361,29 @@ function cpRender(h, id, label, sel, opt) {
   let pop = nothing;
   if (cp) {
     const q = cp.q.trim().toLowerCase();
-    const d = cp.draft;
-    const acts = h.cpActions();
-    const vol = new Map(acts.map(a => [a.key, a.vol]));
-    const gVol = v => h.cpGroupKeys(v).reduce((t, k) => t + (vol.get(k) || 0), 0);
-    const groups = CONVERSION_OPTIONS.filter(o => !q || o.l.toLowerCase().includes(q));
-    const list = acts.filter(a => !q || cpActLabel(a.key).toLowerCase().includes(q));
-    const picked = Array.isArray(d) ? d : [];
+    const list = h.cpTypes().filter(t => !q || t.v.toLowerCase().includes(q));
+    const picked = Array.isArray(cp.draft) ? cp.draft : [];
     const setD = v => h.cpSet({ ...cp, draft: v });
-    const togA = (k, chk) => { const l = picked.filter(x => x !== k); setD(chk ? [...l, k] : l); };
-    const n = v => html`<em class=${`cp-n${v ? '' : ' z'}`}>${cpVolTxt(v)}</em>`;
-    const gItem = o => html`<li><label title=${cpTip(o.v, h.cpGroupKeys)}><input type="checkbox" .checked=${d === o.v} @change=${e => setD(e.target.checked ? o.v : null)} /><span>${o.l}${o.proposed ? html` <small class="cp-tag" title=${PROPOSED_NOTE}>proposed</small>` : nothing}</span>${n(gVol(o.v))}</label></li>`;
-    const aItem = a => html`<li class=${a.vol ? '' : 'cp-zero'}><label title=${cpActLabel(a.key)}><input type="checkbox" .checked=${picked.includes(a.key)} @change=${e => togA(a.key, e.target.checked)} /><span>${cpActLabel(a.key)}</span>${n(a.vol)}</label></li>`;
-    const fin = cpEmpty(d) ? (opt.required ? opt.def : null) : d;
+    const tog = (v, chk) => { const l = picked.filter(x => x !== v); setD(chk ? [...l, v] : l); };
+    const item = t => html`<li class=${t.vol ? '' : 'cp-zero'}><label title=${`${t.v} (${t.pubs.join(', ')})`}><input type="checkbox" .checked=${picked.includes(t.v)} @change=${e => tog(t.v, e.target.checked)} /><span>${t.v}</span><em class=${`cp-n${t.vol ? '' : ' z'}`}>${convVolTxt(t.vol)}</em></label></li>`;
+    const fin = cpEmpty(picked) ? (opt.required ? opt.def : null) : picked;
     const changed = !cpSame(fin, sel);
-    const status = cpEmpty(d) ? (opt.required ? `Nothing picked: Apply goes back to ${cpLabel(opt.def)}` : 'Nothing picked: Apply turns it off')
-      : cpIsGroup(d) ? `Group: ${cpLabel(d)}` : `${picked.length} action${picked.length === 1 ? '' : 's'}${picked.length > 1 ? ', summed' : ''}`;
+    const status = cpEmpty(picked) ? (opt.required ? `Nothing picked: Apply goes back to ${cpLabel(opt.def)}` : 'Nothing picked: Apply turns it off')
+      : `${picked.length} conversion type${picked.length === 1 ? '' : 's'}${picked.length > 1 ? ', added together' : ''}`;
     pop = html`<div class="cp-pop ${cp.alignR ? 'r' : ''}" role="dialog" aria-label=${`Choose ${label}`}>
-      <input type="search" class="cp-q" placeholder="Search groups and conversion actions" aria-label="Search groups and conversion actions" .value=${cp.q} @input=${e => h.cpSet({ ...cp, q: e.target.value })} />
+      <input type="search" class="cp-q" placeholder="Search conversion types" aria-label="Search conversion types" .value=${cp.q} @input=${e => h.cpSet({ ...cp, q: e.target.value })} />
       <ul class="cp-list">
-        ${groups.length ? html`<li class="cp-h" role="presentation">Groups<small>one at a time · volume ${h.cpPeriod}</small></li>${groups.map(gItem)}` : nothing}
-        ${list.length ? html`<li class="cp-h" role="presentation">Conversion actions<small>one or more, summed · by volume ${h.cpPeriod}</small></li>${list.map(aItem)}` : nothing}
-        ${!groups.length && !list.length ? html`<li class="cp-none">No group or conversion action contains “${cp.q.trim()}”</li>` : nothing}
+        ${list.length ? html`<li class="cp-h" role="presentation">Conversion types<small>one or more, added together · conversions ${h.cpPeriod}</small></li>${list.map(item)}`
+          : html`<li class="cp-none">No conversion type contains “${cp.q.trim()}”</li>`}
       </ul>
       <div class="cp-foot"><span role="status">${status}</span><span class="cp-sp"></span>
-        <button type="button" class="ss-link" ?disabled=${cpEmpty(d)} @click=${() => setD(null)}>Clear</button>
+        <button type="button" class="ss-link" ?disabled=${cpEmpty(picked)} @click=${() => setD([])}>Clear</button>
         <button type="button" class="ss-btn" @click=${() => h.cpSet(null)}>Cancel</button>
         <button type="button" class="ss-btn primary" ?disabled=${!changed} @click=${() => { h.cpSet(null); opt.onApply(fin); }}>Apply</button></div>
     </div>`;
   }
   return html`<div class="ss-pill cp ${on ? 'on' : ''} ${named ? 'md-named' : ''}" data-cp=${id}><span class="l">${label}${opt.tip ? h.info(opt.tip) : nothing}</span>
-    <button type="button" class="ss-dd-btn cp-btn" aria-haspopup="dialog" aria-expanded=${cp ? 'true' : 'false'} aria-label=${`${label}: ${text}`} title=${`${label}: ${cpTip(sel, h.cpGroupKeys)}`}
+    <button type="button" class="ss-dd-btn cp-btn" aria-haspopup="dialog" aria-expanded=${cp ? 'true' : 'false'} aria-label=${`${label}: ${text}`} title=${`${label}: ${cpTip(sel)}`}
       @click=${() => h.cpToggle(id, sel)}><span class="v">${named ? label : text}</span></button>${pop}</div>`;
 }
 // ===== end CONVERSION PICKER =====
@@ -520,8 +537,8 @@ const M = {
   ctr: { l: 'CTR', f: fPct2, pol: 'up' },
   cpc: { l: 'CPC', f: fUsd2, pol: 'down' },
   cpm: { l: 'CPM', f: fUsd2, pol: 'down' },
-  leads: { l: 'Leads', f: fInt, pol: 'up' },
-  cpl: { l: 'CPL', f: fUsd2, pol: 'down' },
+  leads: { l: 'Conversions', f: fInt, pol: 'up' },
+  cpl: { l: 'CPA', f: fUsd2, pol: 'down' },
   cvr: { l: 'CVR', f: fPct2, pol: 'up' },
   is: { l: 'Impr. share', f: shareF, pol: 'up' },
   rl: { l: 'Lost IS (rank)', f: shareF, pol: 'down' },
@@ -847,7 +864,7 @@ function stackSvg(o) {
 Object.assign(M, {
   rev: { l: 'Revenue', f: fUsd0, pol: 'up', value: true },
   roas: { l: 'ROAS', f: v => (nz(v) ? NA : x2(v)), pol: 'up', value: true },
-  aov: { l: 'Value / lead', f: fUsd2, pol: 'up', value: true },
+  aov: { l: 'Value / conversion', f: fUsd2, pol: 'up', value: true },
   vtc: { l: 'View-through conv.', f: fInt, pol: 'up' },
 });
 // Table number convention (every table: snapshot, Performance by period, Rows by, ranking, drills, Strategic tables):
@@ -882,19 +899,19 @@ const GLOSS = {
   compare: 'Comparison: vs previous = the same number of days just before; Last month: the previous complete month; MTD: the same days of the previous month. vs last year = 364 days earlier, so weekdays line up.',
   weeks: 'Weeks run Monday to Sunday everywhere. Month-to-date comparisons (MoM, YoY) use the same day range.',
   mc: 'Media channel: Paid Search (Google Ads, Microsoft Ads), Paid Social (Facebook Ads, LinkedIn, Reddit), Programmatic (DV360).',
-  conv: 'Conversion 1 and Conversion 2: each counts one group or one or more conversion actions. Conversion 1 (Leads by default) drives every tab; Conversion 2 is optional and is not used on the Strategic tab. Spend, impressions and clicks are never filtered by them.',
-  cpsum: 'Several conversion actions: their conversions and revenue are added up, each action counted once and matched exactly by publisher and name. CPA = spend ÷ conversions; ROAS counts only the publishers that report revenue for that conversion in the period.',
+  conv: `Conversion 1 and Conversion 2: each counts one or more conversion types, added together. Conversion 1 (${CONV_DEFAULT_TXT.replace(/\.$/, '').replace('The default is', 'by default')}) drives every tab; Conversion 2 is optional and is not used on the Strategic tab. Spend, impressions and clicks are never filtered by them.`,
+  cpsum: 'Several conversion types: their conversions and revenue are added up, each type counted on every publisher that reports it. CPA = spend ÷ conversions; ROAS counts only the publishers that report revenue for that conversion in the period.',
   taxpos: 'Taxonomy positions: keep the campaigns whose name has the chosen value at that position. “(no position N)”: the name has no part there. They filter every tab.',
   taxdl: dl => `Delimiter: one setting${dl ? ` (now “${dl}”)` : ''} splits campaign names everywhere: position filters, Rows by, Segment by. Changing it clears the positions.`,
   spend: 'Spend: cost reported by each publisher (DV360 includes platform fees: Total Media Cost).',
   imps: 'Impressions: as reported by each publisher.',
   clicks: 'Clicks: as reported by each publisher.',
-  leads: 'Leads (draft): conversion actions whose name contains “lead” (not Facebook Ads “All Lead”), plus DV360 “Contact Sales” and “Get a Quote Form Submit”.',
-  rev: 'Revenue: conversion value reported with the Leads conversions (primary conversion actions only). Most publishers report no revenue (n/a).',
-  ctr: 'CTR = clicks ÷ impressions.', cpc: 'CPC = spend ÷ clicks.', cpm: 'CPM = spend ÷ impressions × 1,000.', cpl: 'CPL = spend ÷ leads.', cvr: 'CVR (conversion rate) = leads ÷ clicks.',
+  leads: `Conversions: the conversions of the selected conversion types, on every publisher that reports them. ${CONV_OVERLAP}`,
+  rev: 'Revenue: conversion value reported with the selected conversions (primary conversion actions only). Most publishers report no revenue (n/a).',
+  ctr: 'CTR = clicks ÷ impressions.', cpc: 'CPC = spend ÷ clicks.', cpm: 'CPM = spend ÷ impressions × 1,000.', cpl: 'CPA = spend ÷ conversions.', cvr: 'CVR (conversion rate) = conversions ÷ clicks.',
   roas: 'ROAS = revenue ÷ spend of the publishers that report revenue in that period: revenue per $1 of spend (0.47x = $0.47 of revenue for every $1 spent). n/a without revenue.',
-  aov: 'Value / lead = revenue ÷ leads.',
-  vtc: 'View-through conv.: conversions after an ad view, all conversion actions (not only Leads).',
+  aov: 'Value / conversion = revenue ÷ conversions.',
+  vtc: 'View-through conv.: conversions after an ad view, all conversion types (not only the selected ones).',
   is: 'Impr. share = impressions ÷ eligible impressions. Paid Search only.',
   rl: 'Lost IS (rank) = impressions lost to ad rank ÷ eligible impressions. Paid Search only.',
   bl: 'Lost IS (budget) = impressions lost to budget ÷ eligible impressions. Paid Search only.',
@@ -909,15 +926,15 @@ const STR_DEF = {
   spend: 'What the publishers charged for the period.',
   imps: 'How many times the ads were shown.',
   clicks: 'How many times the ads were clicked.',
-  leads: 'Conversions of Conversion 1 (Leads by default). See Data & definitions.',
-  rev: 'Conversion value reported with the Leads conversions. Most publishers report none (n/a).',
+  leads: `Conversions of Conversion 1. ${CONV_DEFAULT_TXT} See Data & definitions.`,
+  rev: 'Conversion value reported with the selected conversions. Most publishers report none (n/a).',
   ctr: 'Share of impressions that got a click.',
   cpc: 'Average cost of one click.',
   cpm: 'Cost of 1,000 impressions.',
-  cpl: 'Average cost of one lead. Lower is better.',
-  cvr: 'Share of clicks that became a lead.',
+  cpl: 'Average cost of one conversion (CPA). Lower is better.',
+  cvr: 'Share of clicks that became a conversion.',
   roas: 'Revenue per $1 of spend (0.47x = $0.47 of revenue for every $1 spent).',
-  aov: 'Average revenue per lead.',
+  aov: 'Average revenue per conversion.',
   vtc: 'Conversions after someone saw an ad without clicking it.',
   is: 'Share of the impressions the ads could have had that they got. Paid Search only.',
   rl: 'Impressions missed because of ad rank. Paid Search only.',
@@ -1124,7 +1141,7 @@ const TILE_DEFS = {
   range: `${GLOSS.range} Custom uses its own From and To dates.`,
   compare: `${GLOSS.compare} none: no comparison.`,
   add: 'Add up to 3 secondary scorecards: CPC, CPM, and, with Channel = Paid Search, Lost IS (rank) and Lost IS (budget). They use the same formulas as the Strategic tab.',
-  snap: 'Spend, leads and CPL or ROAS for the last three complete weeks (Monday to Sunday) and the month to date, ending on the latest day of data, with week-over-week % changes. They follow the filters in the bar but not the date range. Ratios come from the summed totals and read n/a when the denominator is 0.',
+  snap: 'Spend, conversions and CPA or ROAS for the last three complete weeks (Monday to Sunday) and the month to date, ending on the latest day of data, with week-over-week % changes. They follow the filters in the bar but not the date range. Ratios come from the summed totals and read n/a when the denominator is 0.',
   snapBy: 'Total only, or one block per media channel, publisher or part of the campaign name (the segments of the Strategic tab).',
   mc: GLOSS.mc,
   pub: 'Publisher (ad platform).',
@@ -1141,21 +1158,21 @@ const TILE_DEFS = {
   taxpos: GLOSS.taxpos,
   prow: 'Date: one row per period, as before. A dimension: one row per value for the latest period of the Day / Week / Month toggle against the period before, with a Total row. Click a column header to sort.',
   pkpi: `The Strategic window against the comparison window: value, absolute change, percent change and status. The Metric Set switches which six metrics are shown, in the same order as the segment rows. Click a card to break that metric down across every segment. ${GLOSS.badges}`,
-  sdetail: 'The selected metric, filtered to the segment you clicked (from a Pacing snapshot card: every segment), broken down by the dimension you choose. Ratios are rebuilt from summed totals. Campaign, Publisher, Media Channel and the positions come from the same campaign rows as the scorecards, so they add up to the scorecard; Ad group and Device are queried live. Keyword and Search term exist for Paid Search only and carry no conversions, so Leads-based metrics read n/a there.',
+  sdetail: 'The selected metric, filtered to the segment you clicked (from a Pacing snapshot card: every segment), broken down by the dimension you choose. Ratios are rebuilt from summed totals. Campaign, Publisher, Media Channel and the positions come from the same campaign rows as the scorecards, so they add up to the scorecard; Ad group and Device are queried live. Keyword and Search term exist for Paid Search only and carry no conversions, so conversion-based metrics read n/a there.',
   scov: `Impression share, lost to rank and lost to budget add up to the eligible impressions, as the model defines them. Paid Search only. ${IS_WEIGHT_NOTE}`,
 };
 const INFO = {
   range: 'The period every tab shows. Presets end on the latest day of data.',
   compare: 'What the period is compared with: the period just before, or the same days last year.',
   add: 'Add up to 3 extra scorecards. Lost IS needs Channel = Paid Search.',
-  eff: 'Show efficiency as CPL (cost per lead) or ROAS (revenue per $1 of spend).',
-  snap: 'Spend, leads and efficiency for the last three complete weeks and the month to date. Ignores the date range.',
+  eff: 'Show efficiency as CPA (cost per conversion) or ROAS (revenue per $1 of spend).',
+  snap: 'Spend, conversions and efficiency for the last three complete weeks and the month to date. Ignores the date range.',
   snapBy: 'Show the total only, or one block per channel, publisher or campaign name part.',
   mc: 'Paid Search, Paid Social or Programmatic. See Data & definitions.',
   pub: 'The ad platform that ran the campaign.',
   ctype: 'Campaign type as each publisher names it, such as Search or Performance Max.',
   dev: 'Device type. LinkedIn and Reddit have no device split and show Mixed.',
-  c1: 'A Pacing group or one or more conversion actions (summed). Spend, impressions and clicks never change.',
+  c1: `One or more conversion types, added together (the same list as the Pacing dashboard). ${CONV_OVERLAP} Spend, impressions and clicks never change.`,
   c2: 'Optional second conversion, shown next to Conversion 1. Not used on the Strategic tab.',
   pace: 'Spend so far this month and the projected end-of-month spend. No budget target is set yet.',
   trend: 'Weekly spend (bars) and the selected metric for each media channel (lines).',
@@ -1334,7 +1351,7 @@ const asQueryWindow = (q, today) => {
 // { bad } a filter that cannot be shown here. Names (conversion_type_filter) become the pairs that carry them.
 const asConv = (q, allKeys) => {
   const ms = q.fields.map(asBase);
-  const named = v => { const l = asList(v); if (!l) return null; const n = l.filter(x => !/ Metrics$/.test(x)); return allKeys.filter(k => n.includes(k.slice(k.indexOf(' / ') + 3))).sort(); };
+  const named = v => { const l = asList(v); if (!l) return null; const n = l.filter(convTypeOk); return allKeys.filter(k => n.includes(k.slice(k.indexOf(' / ') + 3))).sort(); };
   const kf = asFilter(q, 'conversion_key_filter') ?? asFilter(q, 'conversion_key');
   if (kf != null) { const l = asList(kf); return l ? { keys: [...new Set(l)].sort() } : { bad: `conversion filter "${kf}"` }; }
   const tf = asFilter(q, 'conversion_type_filter') ?? asFilter(q, 'conversion_type');
@@ -1351,7 +1368,7 @@ const asOne = (q, base) => {
 };
 const asSameSet = (x, y) => x.length === y.length && [...x].sort().every((k, i) => k === [...y].sort()[i]);
 // Chart titles only: axis, legend and encoding titles that show a measure's Looker label get the app's metric word
-// (CPL / Leads for the Leads conversion, CPA / Conversions otherwise). Field names and data are never changed.
+// (the selected conversion's word, and CPA). Field names and data are never changed.
 const asRelabel = (spec, map) => {
   if (!spec || typeof spec !== 'object' || !map || !Object.keys(map).length) return spec;
   const fix = t => (typeof t === 'string' && map[t] ? map[t] : t);
@@ -1378,11 +1395,11 @@ const asRelabel = (spec, map) => {
   return walk(spec);
 };
 // Display names of the conversion measures in the answer's results -> the app's words.
-const asChartWords = (qs, lead) => {
+const asChartWords = (qs, word) => {
   const map = {};
   qs.forEach(q => Object.entries((q.result && q.result.names) || {}).forEach(([n, l]) => {
     const b = asBase(n);
-    const w = b === 'cpa_filtered' ? (lead ? 'CPL' : 'CPA') : b === 'total_conversions_filtered' ? (lead ? 'Leads' : 'Conversions') : null;
+    const w = b === 'cpa_filtered' ? 'CPA' : b === 'total_conversions_filtered' ? word : null;
     if (w && l !== w) map[l] = w;
   }));
   return map;
@@ -1495,7 +1512,8 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     this.tab = 'overview';
     try { const t = new URLSearchParams(window.location.search).get('tab'); if (['overview', 'period', 'deep', 'strategic'].includes(t)) this.tab = t; } catch (e) { /* first tab */ }
     this.applied = null;
-    this.opts = { mcs: [], pubs: [], pubByMc: {}, ctypes: [], brands: [], devs: [], progTypes: [], leadKeys: [], actKeys: [], camps: [] };
+    this.opts = { mcs: [], pubs: [], pubByMc: {}, ctypes: [], brands: [], devs: [], progTypes: [], types: [], actKeys: [], camps: [] };
+    this.convDef = []; // the default conversion (shared CONVERSIONS block), set once at boot
     this.cp = null;
     this.menu = null;
     this.modal = null;
@@ -1694,7 +1712,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     set('dev', 'device_group');
     // Conversion 1 (item 8): its exact "Publisher / Conversion_Type" keys (a group's, or the picked actions), each sent as an
     // exact value; an empty set never falls back to every conversion. Conversion 2 rides on twin queries (q2).
-    fl[f('conversion_key_filter')] = cpFilter(this.convKeys(1));
+    fl[f('conversion_key_filter')] = convFilter(this.convKeys(1));
     // Taxonomy position filters: the matching campaign names, each escaped so it matches exactly one campaign.
     const tf = this.taxFilter();
     if (tf) fl[f('campaign')] = tf;
@@ -1710,7 +1728,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     const sortF = sorts.map(x => x.split(' ')[0]).filter(x => !dims.includes(x));
     const [rows, twin] = await Promise.all([
       this.q(fields, filters, sorts, limit),
-      this.q([...dims, ...sortF, SUMF.leads, STR_F.rev], { ...filters, [f('conversion_key_filter')]: cpFilter(this.convKeys(2)) }, sorts, limit),
+      this.q([...dims, ...sortF, SUMF.leads, STR_F.rev], { ...filters, [f('conversion_key_filter')]: convFilter(this.convKeys(2)) }, sorts, limit),
     ]);
     const key = r => dims.map(x => r[x] ?? '').join('\u0001');
     const by = new Map();
@@ -1718,29 +1736,31 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     return rows.map(r => { const o = by.get(key(r)); return { ...r, __l2: o ? o.l : 0, __r2: o ? o.r : 0 }; });
   }
 
-  // Label of a metric (item 8): Leads, CPL with the Leads group; Conversions, CPA with any other group or actions.
+  // Label of a metric: Conversions and CPA for any conversion (no group wording since 2026-12-18).
   // Conversion 2 metrics read "Conv 2 · …"; short = without that prefix (the cards inside the Conversion 2 block).
   ml(k, short = false) {
     const two = !!C2_BASE[k];
     const b = baseK(k);
-    const lead = cpIsLeads(this.applied[two ? 'c2' : 'c1']);
-    const l = b === 'leads' ? (lead ? 'Leads' : 'Conversions') : b === 'cpl' ? (lead ? 'CPL' : 'CPA') : M[b].l;
+    const l = b === 'leads' ? 'Conversions' : b === 'cpl' ? 'CPA' : M[b].l;
     return two && !short ? `Conv 2 · ${l}` : l;
   }
 
   // ---------- Conversion picker host (see CONVERSION PICKER)
-  get c2On() { return !!(this.applied && !cpEmpty(this.applied.c2)); }
-  convGroupKeys(v) { return cpGroupKeysOf(v, this.opts.leadKeys); }
-  convKeys(n) { return cpKeys(this.applied[`c${n}`], v => this.convGroupKeys(v)); }
-  convLabel(n) { return cpLabel(this.applied[`c${n}`]); }
-  convTip(n) { return cpTip(this.applied[`c${n}`], v => this.convGroupKeys(v)); }
-  cpActions() {
+  get c2On() { return !!(this.applied && this.convSel(2).length); }
+  // Conversion n checked against the listed types (shared CONVERSIONS block): Conversion 1 falls back to the default,
+  // Conversion 2 to none; old values (groups such as "@leads") are dropped.
+  convSel(n, a = this.applied) { return convSelOf(a && a[`c${n}`], this.opts.types, n === 1 ? this.convDef : []); }
+  convKeys(n) { return convPairs(this.convSel(n), this.opts.types); }
+  convLabel(n) { return convWord(this.convSel(n)); }
+  convTip(n) { return cpTip(this.convSel(n)); }
+  // The picker's list: every listed type (by name) with its conversions in the period.
+  cpTypes() {
     const vol = this.d.cvol || new Map();
-    return this.opts.actKeys.map(key => ({ key, vol: vol.get(key) || 0 })).sort((a, b) => b.vol - a.vol || a.key.localeCompare(b.key));
+    return this.opts.types.map(t => ({ v: t.v, pubs: t.pubs, vol: vol.get(t.v) || 0 }));
   }
   cpToggle(id, sel) {
     if (this.cp && this.cp.id === id) { this.cp = null; return; }
-    this.cp = { id, q: '', draft: cpEmpty(sel) ? null : Array.isArray(sel) ? [...sel] : sel };
+    this.cp = { id, q: '', draft: cpEmpty(sel) ? [] : [...sel] };
     this.updateComplete.then(() => {
       const root = this.querySelector(`.cp[data-cp="${id}"]`);
       root?.querySelector('.cp-q')?.focus();
@@ -1750,7 +1770,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
   }
   cpHost() {
     return { cp: this.cp, cpSet: v => { this.cp = v; }, cpToggle: (i, sel) => this.cpToggle(i, sel), info: t => this.info(t), fbCompact: this.fbCompact,
-      cpGroupKeys: v => this.convGroupKeys(v), cpActions: () => this.cpActions(), cpPeriod: `in ${rgText(this.win.cur)}` };
+      cpTypes: () => this.cpTypes(), cpPeriod: `in ${rgText(this.win.cur)}` };
   }
   // Clearing Conversion 2 puts a trend or ranking selector that showed a Conversion 2 metric back on its default.
   applyConv(n, sel) {
@@ -1761,13 +1781,13 @@ export class MediaDeepDiveStokkeApp extends DataApp {
       if (['leads2', 'eff2'].includes(vc.rankCmp)) vc.rankCmp = 'spend';
       this.vc = vc;
     }
-    this.applyFilter({ [`c${n}`]: cpEmpty(sel) ? (n === 1 ? LEADS : null) : sel });
+    this.applyFilter({ [`c${n}`]: cpEmpty(sel) ? (n === 1 ? [...this.convDef] : null) : sel });
   }
   renderConvPickers() {
     const h = this.cpHost();
     const a = this.applied;
-    return html`${cpRender(h, 'c1', 'Conversion 1', a.c1, { required: true, def: LEADS, tip: INFO.c1, onApply: v => this.applyConv(1, v) })}
-      ${cpRender(h, 'c2', 'Conversion 2', a.c2, { required: false, def: null, tip: INFO.c2, onApply: v => this.applyConv(2, v) })}`;
+    return html`${cpRender(h, 'c1', 'Conversion 1', this.convSel(1, a), { required: true, def: this.convDef, tip: INFO.c1, onApply: v => this.applyConv(1, v) })}
+      ${cpRender(h, 'c2', 'Conversion 2', this.convSel(2, a), { required: false, def: null, tip: INFO.c2, onApply: v => this.applyConv(2, v) })}`;
   }
 
   // Picker list (item 8): the volume of every conversion action in the date range, for the filters of the bar.
@@ -1779,8 +1799,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     const mf = f('total_conversions_measure');
     const rows = await this.q([pf, tf, mf], this.filters({ [f('date_date')]: range(w.cur[0], w.cur[1]) }), [`${mf} desc`], '2000');
     if (this.stale(tok)) return;
-    const vol = new Map();
-    rows.forEach(r => { const t = r[tf]; const pb = r[pf]; if (!t || !pb || / Metrics$/.test(t)) return; const k = convKey(pb, t); vol.set(k, (vol.get(k) || 0) + (num(r[mf]) || 0)); });
+    const vol = convVolByType(rows, tf, mf); // per type (shared CONVERSIONS block)
     this.setD({ cvol: vol });
   }
 
@@ -1881,9 +1900,15 @@ export class MediaDeepDiveStokkeApp extends DataApp {
       // budget pacing, the channel trend and Performance by period.
       // Start of a month: open on the previous complete month (see monthRule); the bar says why.
       this.autoMonth = monthRule(dataEnd).on;
-      this.applied = { range: this.autoMonth ? 'lm' : DEFAULT_RANGE, cs: null, ce: null, compare: 'prev', end: dataEnd, mc: '', pub: '', ctype: '', brand: '', dev: '', c1: LEADS, c2: null, dl: '_', pos: {} };
+      this.applied = { range: this.autoMonth ? 'lm' : DEFAULT_RANGE, cs: null, ce: null, compare: 'prev', end: dataEnd, mc: '', pub: '', ctype: '', brand: '', dev: '', c1: [], c2: null, dl: '_', pos: {} };
       this.applied.end = winOf(this.applied, this.meta).e;
       await this.loadOptions();
+      // Default conversion (Fede, 2026-12-18): the client default, else the type with the most conversions in the opening period; once at boot.
+      const w0 = winOf(this.applied, this.meta);
+      const mf0 = f('total_conversions_measure');
+      const r0 = await this.q([f('publisher'), f('conversion_type'), mf0], this.filters({ [f('date_date')]: range(w0.cur[0], w0.cur[1]) }), [`${mf0} desc`], '2000').catch(() => []);
+      this.convDef = convDefault(this.opts.types, convVolByType(r0, f('conversion_type'), mf0));
+      this.applied = { ...this.applied, c1: [...this.convDef] };
       this.loadStatus(gf);
       this.boot = 'ready';
       await this.refresh();
@@ -1914,16 +1939,8 @@ export class MediaDeepDiveStokkeApp extends DataApp {
       (pubByMc[mc] = pubByMc[mc] || []).push(pb);
     });
     Object.values(pubByMc).forEach(l => l.sort());
-    // Same resolution of the Leads group as Reporting Suite Stokke (loadOptions there).
-    const leads = new Set();
-    const acts = new Set(); // every conversion action in the data (item 8 picker), " Metrics" rows excluded
-    convs.forEach(r => {
-      const type = r[f('conversion_type')];
-      const pub = r[f('publisher')] || '';
-      if (!type || / Metrics$/.test(type)) return;
-      if (pub) acts.add(convKey(pub, type));
-      if (pub && inGroup(CONVERSION_GROUPS.leads, type, pub)) leads.add(convKey(pub, type));
-    });
+    // Conversion types (shared CONVERSIONS block): every type with conversions, the same list as the Pacing dashboard.
+    const types = convCatalog(convs, f('publisher'), f('conversion_type'), f('total_conversions_measure'));
     // Programmatic has missing days in January 2025 and January 2026: any January day in the data range with no Programmatic row.
     const have = new Set([...p25, ...p26].map(r => String(r[f('date_date')]).slice(0, 10)));
     const gaps = [];
@@ -1932,7 +1949,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     });
     this.meta = { ...this.meta, gaps };
     const camps = [...new Set(campRows.map(r => r[f('campaign')]).filter(v => v != null && v !== ''))];
-    this.opts = { mcs, pubs, pubByMc, ctypes, brands: [], devs, progTypes, leadKeys: [...leads].sort(), actKeys: [...acts].sort(), camps };
+    this.opts = { mcs, pubs, pubByMc, ctypes, brands: [], devs, progTypes, types, actKeys: [...new Set(types.flatMap(t => t.keys))].sort(), camps };
   }
 
   // The date range bar's window, shared by every tab.
@@ -2703,7 +2720,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     let sub = mr.on ? `Latest complete weeks and ${monthName(mr.prev)} (complete month): ${monthName(mr.cur)} has only ${mr.days} ${mr.days === 1 ? 'day' : 'days'} of data so far` : 'Latest complete weeks and the month to date';
     if (this.d.err && this.d.err.loadSnap) body = html`<div class="ss-empty" role="alert"><b>Could not load.</b><span>${this.d.err.loadSnap}</span></div>`;
     else if (!s) body = html`<div class="ss-sk">Loading…</div>`;
-    else if (s.total.every(x => x.spend === 0 && x.leads === 0)) body = this.emptyState('No data in these weeks', 'No spend or leads in the last three weeks or this month for these filters.');
+    else if (s.total.every(x => x.spend === 0 && x.leads === 0)) body = this.emptyState('No data in these weeks', 'No spend or conversions in the last three weeks or this month for these filters.');
     else {
       const wl = s.wins;
       sub = `Weeks run Monday to Sunday · ending ${labY(this.meta.dataEnd)}, the latest day of data${mr.on ? ` · ${monthName(mr.cur)} has only ${mr.days} ${mr.days === 1 ? 'day' : 'days'} of data, so the month row is ${monthName(mr.prev)} (complete month)` : ''}`;
@@ -3022,7 +3039,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     const pick = this.chartEv((e, i) => openRow(e, rows[i]));
     return html`${head}
       <div class="ss-grid">
-        ${this.tile('pchart', chartTitle, 'Spend as columns and leads as a line, one point per row of the table below.', html`
+        ${this.tile('pchart', chartTitle, 'Spend as columns and conversions as a line, one point per row of the table below.', html`
           <div class="ss-lg">${this.lgi('pchart', 'bars', 'Spend (left axis)', html`<i class="c1"></i>`)}${this.lgi('pchart', 'line', `${this.ml('leads')} (right axis)`, html`<i class="c3"></i>`)}</div>
           <div class="ss-svg" @click=${pick} @keydown=${pick} .chart=${W => combo({ W, H: 250, aria: chartTitle, labels: rows.map(r => r.short), bars: this.isOff('pchart', 'bars') ? [] : rows.map(r => r.m.spend), line: this.isOff('pchart', 'line') ? null : rows.map(r => r.m.leads), lfmt: usdC, rfmt: axisOf('leads') })}></div>
           ${this.srTable(chartTitle, ['Period', 'Spend', this.ml('leads')], rows.map(r => [r.label, M.spend.f(r.m.spend), M.leads.f(r.m.leads)]))}`)}
@@ -3738,16 +3755,16 @@ export class MediaDeepDiveStokkeApp extends DataApp {
         <h4>Filters</h4>
         <ul><li>${GLOSS.mc}</li><li>${GLOSS.taxpos}</li><li>${GLOSS.taxdl(this.applied.dl)}</li></ul>
         <h4>Conversions</h4>
-        <ul><li>${GLOSS.conv}</li><li>Groups (as in the Pacing dashboard; the proposed ones are parts of Leads, pending confirmation):<ul>${CONVERSION_OPTIONS.map(o => html`<li><b>${o.l}</b>${o.proposed ? ' (proposed)' : ''}: ${CP_RULES[o.v]} In the data now: ${this.convGroupKeys(o.v).map(cpActLabel).join('; ') || 'no action'}.${CP_NOTES[o.v] ? ` ${CP_NOTES[o.v]}` : ''}</li>`)}</ul></li><li>${GLOSS.cpsum}</li></ul>
+        <ul><li>${GLOSS.conv}</li><li>Conversion types: every conversion type in the data that has conversions (${this.opts.types.length} now), the same list as in the Pacing dashboard. Static, Keyword and Search Term Metrics rows carry spend, not conversions, and are left out. Each type counts on every publisher that reports it. ${CONV_DEFAULT_TXT} ${CONV_OVERLAP}</li><li>${GLOSS.cpsum}</li></ul>
         <h4>Metrics</h4>
         <ul><li>${GLOSS.spend}</li><li>Impressions, Clicks: as reported by each publisher.</li><li>${GLOSS.leads}</li><li>${GLOSS.rev}</li>
           <li>${GLOSS.ctr} ${GLOSS.cpc} ${GLOSS.cpm} ${GLOSS.cpl} ${GLOSS.cvr}</li><li>${GLOSS.roas}</li><li>${GLOSS.aov} ${GLOSS.vtc}</li>
           <li>${['is', 'rl', 'bl', 'cs'].map(k => GLOSS[k].replace(' Paid Search only.', '')).join(' ')} Paid Search only.</li></ul>
         <h4>Tiles and controls</h4>
         <ul><li>Performance snapshot: ${TILE_DEFS.snap} ${TILE_DEFS.snapBy}</li><li>Budget pacing: ${TILE_DEFS.pace}</li><li>Trends by channel: ${TILE_DEFS.trend}</li>
-          <li>+ Add metrics: ${TILE_DEFS.add}</li><li>Performance by period, Rows by: ${TILE_DEFS.prow}</li><li>Performance by period table: comparison rows show the % change of each column. In the index row, 100 = same as the previous week; green is better and red is worse (for CPL, CPC and CPM lower is better). Spend is never coloured.</li><li>Campaign ranking, Compare: the metric of the bar column (current / previous) and of the Δ column. CPL becomes ROAS when the Overview efficiency switch is on ROAS.</li><li>Campaign Deep Dive trend: ${TILE_DEFS.ddtrend}</li><li>Campaign ranking: ${TILE_DEFS.rank}</li>
+          <li>+ Add metrics: ${TILE_DEFS.add}</li><li>Performance by period, Rows by: ${TILE_DEFS.prow}</li><li>Performance by period table: comparison rows show the % change of each column. In the index row, 100 = same as the previous week; green is better and red is worse (for CPA, CPC and CPM lower is better). Spend is never coloured.</li><li>Campaign ranking, Compare: the metric of the bar column (current / previous) and of the Δ column. CPA becomes ROAS when the Overview efficiency switch is on ROAS.</li><li>Campaign Deep Dive trend: ${TILE_DEFS.ddtrend}</li><li>Campaign ranking: ${TILE_DEFS.rank}</li>
           <li>Strategic, Segment by: ${TILE_DEFS.segby}</li><li>Strategic, Pacing snapshot: ${TILE_DEFS.pkpi}</li><li>Strategic, metric detail: ${TILE_DEFS.sdetail}</li><li>Search coverage by week: ${TILE_DEFS.scov}</li>
-          <li>Taxonomy: ${TILE_DEFS.tax}</li><li>Filters: ${TILE_DEFS.ctype} ${TILE_DEFS.dev}</li>${this.opts.leadKeys.length ? html`<li>Lead actions counted now (draft definition): ${this.opts.leadKeys.join('; ')}.</li>` : nothing}</ul>
+          <li>Taxonomy: ${TILE_DEFS.tax}</li><li>Filters: ${TILE_DEFS.ctype} ${TILE_DEFS.dev}</li><li>Conversion 1 now: ${this.convSel(1).join(', ') || 'none'} (${this.convKeys(1).join('; ') || 'no conversion in the data'}).</li></ul>
         <h4>Rules</h4>
         <ul><li>${GLOSS.ratios} ${GLOSS.na}</li><li>${GLOSS.badges}</li></ul>
       </details>
@@ -4460,7 +4477,7 @@ export class MediaDeepDiveStokkeApp extends DataApp {
       ${T} .md-pg { display: flex; align-items: center; gap: 6px; }
       ${T} .md-shot { display: flex; flex-direction: column; gap: 12px; }
       ${T} .md-shot > .ss-sect { margin-bottom: -2px; }
-      /* Scorecards: the platform group and the Leads group share one row while both fit (the default 4 + 3 cards on a desktop
+      /* Scorecards: the platform group and the conversion group share one row while both fit (the default 4 + 3 cards on a desktop
          width); each group grows with its card count, and a group wraps to its own line when it no longer fits. */
       ${T} .md-kwrap { display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch; }
       ${T} .md-kgrp { --n: 4; flex: var(--n) 1 calc(var(--n) * 150px + (var(--n) - 1) * 12px + 22px); min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; padding: 11px 0; position: relative; }
@@ -4578,8 +4595,8 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     const parts = [TAB_LABELS[tab], a.range === 'custom' ? `${lab(w.s)}–${labY(w.e)}` : (P[a.range] || {}).label || a.range];
     const chips = this.filterChips(a);
     chips.forEach(([, v]) => parts.push(v));
-    parts.push(cpLabel(a.c1));
-    if (!cpEmpty(a.c2)) parts.push(`Conv 2 ${cpLabel(a.c2)}`);
+    parts.push(convWord(this.convSel(1, a)));
+    if (this.convSel(2, a).length) parts.push(`Conv 2 ${convWord(this.convSel(2, a))}`);
     return { tab, applied: a, text: `See it in ${parts.join(' · ')}`, url: ASK_HREF };
   }
 
@@ -4614,16 +4631,16 @@ export class MediaDeepDiveStokkeApp extends DataApp {
           else if (ws.some(x => Math.abs(x[0] - (s - 364 * AS_DAY)) <= AS_DAY || new Date(x[0]).getUTCFullYear() === new Date(s).getUTCFullYear() - 1 && Math.abs(x[0] + 365 * AS_DAY - s) <= AS_DAY)) ap.compare = 'yoy';
         } else skipped.push('period (outside the data)');
       } else if (dv != null) skipped.push(`period "${dv}"`);
-      // Conversion 1: one of this app's groups when the pairs are exactly that group, else the exact actions.
+      // Conversion 1: the listed types the query's exact pairs belong to (the pairs must lie within the available types).
       const cv = asConv(q, this.opts.actKeys);
       if (cv.keys) {
-        const g = CONVERSION_OPTIONS.map(o => o.v).find(v => { const k = this.convGroupKeys(v); return k.length && asSameSet(k, cv.keys); });
-        const known = cv.keys.filter(k => this.opts.actKeys.includes(k));
-        const sel = g || (known.length ? known : null);
-        if (known.length < cv.keys.length && !g) skipped.push(`conversion actions not in the data: ${cv.keys.filter(k => !known.includes(k)).join(', ')}`);
-        if (sel) {
-          if (!cpEmpty(a.c2) && cpSame(sel, a.c2) && !cpSame(sel, a.c1)) { ap.c1 = sel; ap.c2 = null; } else ap.c1 = sel;
-        }
+        const m = convTypesOfKeys(cv.keys, this.opts.types);
+        if (m && m.types.length) {
+          const sel = convSelOf(m.types, this.opts.types, []);
+          if (!m.exact) skipped.push(`the publisher limit of the answer's conversion (the dashboard counts ${m.types.join(' + ')} on every publisher that reports ${m.types.length === 1 ? 'it' : 'them'})`);
+          const c2 = this.convSel(2, a);
+          if (c2.length && cpSame(sel, c2) && !cpSame(sel, this.convSel(1, a))) { ap.c1 = sel; ap.c2 = null; } else ap.c1 = sel;
+        } else skipped.push(`conversion actions not in the dashboard's conversion types: ${cv.keys.join(', ')}`);
       } else if (cv.all) skipped.push('all conversions (not a conversion option here)');
       else if (cv.bad) skipped.push(cv.bad);
       // Filter bar: the query's value, or none when the query does not filter that field (its numbers include everything).
@@ -4671,8 +4688,8 @@ export class MediaDeepDiveStokkeApp extends DataApp {
       if (tab === 'deep' && vc.ddGrain && vc.ddGrain !== 'Day') parts.push(AS_GRAIN_WORD[vc.ddGrain]);
       this.filterChips(ap).forEach(([, v]) => parts.push(v));
       if (focus) parts.push(focus);
-      parts.push(cpLabel(ap.c1));
-      if (!cpEmpty(ap.c2)) parts.push(`Conv 2 ${cpLabel(ap.c2)}`);
+      parts.push(convWord(this.convSel(1, ap)));
+      if (this.convSel(2, ap).length) parts.push(`Conv 2 ${convWord(this.convSel(2, ap))}`);
       const title = [`Applies: ${parts.slice(1).join(' · ')}${ap.compare !== 'none' ? ` (vs ${ap.compare === 'yoy' ? 'last year' : 'previous period'})` : ''}.`,
         ...(notes.length ? [`Note: ${notes.join('; ')}.`] : []), ...(skipped.length ? [`Not applied: ${skipped.join('; ')}.`] : [])].join(' ');
       return { tab, applied: ap, vc, focus, scoped: true, text: `See it in ${parts.join(' · ')}${skipped.length ? ' (partly)' : ''}`, title, url: ASK_HREF,
@@ -4682,8 +4699,8 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     }
   }
 
-  // Chart words of an answer (see asRelabel): the app's lead rule on the conversion the link applies.
-  chartWords(msgs, applied) { return asChartWords(asQueries(msgs), cpIsLeads(applied.c1)); }
+  // Chart words of an answer (see asRelabel): the word of the conversion the link applies, and CPA.
+  chartWords(msgs, applied) { return asChartWords(asQueries(msgs), convWord(this.convSel(1, applied))); }
 
   // Same window: switch tab and apply the answer's scope (or the selection the question was asked with).
   async openSource(src) {
@@ -4723,17 +4740,17 @@ export class MediaDeepDiveStokkeApp extends DataApp {
     // The conversion as an explicit filter instruction, so the agent counts exactly what the app counts.
     const conv = (n) => {
       const keys = this.convKeys(n);
-      const l = this.convLabel(n);
+      const l = this.convSel(n).join(' + ');
       if (!keys.length) return `${l}: no matching conversion action in the data, so its conversions are 0`;
-      return `${l}: filter conversion_key_filter = ${keys.map(lookerValue).join(',')} (exact Publisher / Conversion Type pairs; never filter it by conversion type name) and use the _filtered measures (total_conversions_filtered, cpa_filtered, conversion_rate_filtered); spend stays unfiltered`;
+      return `${l}: filter conversion_key_filter = ${keys.map(convEsc).join(',')} (exact Publisher / Conversion Type pairs of these conversion types; never filter it by conversion type name) and use the _filtered measures (total_conversions_filtered, cpa_filtered, conversion_rate_filtered); spend stays unfiltered`;
     };
     parts.push(`conversion = ${conv(1)}`);
     if (this.c2On) parts.push(`second conversion (Conversion 2, only when I ask about it; run it as a separate query) = ${conv(2)}`);
     // Every other conversion option that has pairs for this client, with its exact pairs: a question that names one is
     // filtered by exactly those pairs (and its answer maps back onto the picker).
-    const selG = [this.applied.c1, this.applied.c2].filter(cpIsGroup);
-    const others = CONVERSION_OPTIONS.filter(o => !selG.includes(o.v)).map(o => [o.l, this.convGroupKeys(o.v)]).filter(([, k]) => k.length);
-    if (others.length) parts.push(`other conversion options in this dashboard (when my question names one, filter conversion_key_filter = exactly its pairs) = ${others.map(([l, k]) => `${l}: ${k.map(lookerValue).join(',')}`).join(' | ')}`);
+    const sel = [...this.convSel(1), ...this.convSel(2)];
+    const others = this.opts.types.filter(t => !sel.includes(t.v));
+    if (others.length) parts.push(`other conversion types in this dashboard (when my question names one, filter conversion_key_filter = exactly its pairs) = ${others.map(t => `${t.v}: ${t.keys.map(convEsc).join(',')}`).join(' | ')}`);
     return `[App context: ${parts.join('; ')}. Use this unless my question names something else.]`;
   }
 
