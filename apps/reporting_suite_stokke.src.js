@@ -128,7 +128,7 @@ const BRAND = {
   charts: {
     light: {
       palette: ['#2D2E2F', '#3B5BDB', '#FF7A59', '#7048E8', '#0C8599', '#E8A317', '#9AA0A6'],
-      series: ['#2D2E2F', '#3B5BDB', '#FF7A59', '#7048E8', '#0C8599', '#E8A317', '#9AA0A6'],
+      series: ['#2D2E2F', '#3B5BDB', '#FF7A59', '#7048E8', '#0C8599', '#E8A317', '#9AA0A6', '#C2255C', '#2B8A3E'],
       coverage: ['#F2A487', '#EBEBEB', '#CFCFCF'],
       primary: '#E0582B', bar: '#F2A487', muted: '#6E7072', track: '#EBEBEB',
       compare: '#9AA0A6', target: '#2D2E2F',
@@ -137,7 +137,7 @@ const BRAND = {
     },
     dark: {
       palette: ['#E9EAEB', '#748FFC', '#FF9F80', '#9775FA', '#3BC9DB', '#FCC419', '#7D8287'],
-      series: ['#E9EAEB', '#748FFC', '#FF9F80', '#9775FA', '#3BC9DB', '#FCC419', '#7D8287'],
+      series: ['#E9EAEB', '#748FFC', '#FF9F80', '#9775FA', '#3BC9DB', '#FCC419', '#7D8287', '#F06595', '#69DB7C'],
       coverage: ['#8A4127', '#3A3B3E', '#56585C'],
       primary: '#F3875C', bar: '#C9663F', muted: '#B4B7BA', track: '#3A3B3E',
       compare: '#7D8287', target: '#F1F1F2',
@@ -400,6 +400,22 @@ const convTypesOfKeys = (keys, types) => {
   return ks.every(k => covered.has(k)) ? { types: hit.map(t => t.v), exact: covered.size === ks.length } : null;
 };
 // ===== end CONVERSIONS =====
+// ===== MEDIA CHANNELS (shared block, both apps; 2026-12-18): channel -> publishers, read from the client's data =====
+// Texts and the Chart Builder's channel options are built from the media_channel / publisher pairs in the data, so a
+// channel such as Retail Media (Amazon Ads) appears only for the clients that have it.
+const MC_ORDER = ['Paid Search', 'Paid Social', 'Programmatic', 'Retail Media'];
+const mcSort = (a, b) => { const i = MC_ORDER.indexOf(a), j = MC_ORDER.indexOf(b); return (i < 0 ? 99 : i) - (j < 0 ? 99 : j) || a.localeCompare(b); };
+// rows (media_channel, publisher) -> { channel: [publishers, sorted] }
+const mcPubsOf = (rows, fm, fp) => {
+  const m = {};
+  rows.forEach(r => { const mc = r[fm], pb = r[fp]; if (!mc || !pb) return; m[mc] = m[mc] || []; if (!m[mc].includes(pb)) m[mc].push(pb); });
+  Object.values(m).forEach(l => l.sort());
+  return m;
+};
+const mcList = m => Object.keys(m || {}).sort(mcSort);
+// "Paid Search (Google Ads, Microsoft Ads), Paid Social (Facebook Ads), …"
+const mcDesc = m => mcList(m).map(k => `${k} (${m[k].join(', ')})`).join(', ');
+// ===== end MEDIA CHANNELS =====
 // Status badges for these volumes stay neutral: more or less of them is neither good nor bad on its own.
 const NEUTRAL_STATUS = ['spend', 'clicks', 'imps'];
 // Publishers, for texts, come from the data (pubsText). Impression share, lost IS and click share exist only for Paid
@@ -555,13 +571,15 @@ const PALETTE = C.palette;
 const SERIES = C.series;
 // Each publisher and media channel keeps one colour in every chart. A publisher shares the colour of its channel
 // (Google Ads = Paid Search, Facebook Ads = Paid Social, DV360 = Programmatic); they never meet in one chart.
-const SERIES_BY_NAME = { 'Google Ads': 0, 'Paid Search': 0, 'Facebook Ads': 1, Meta: 1, 'Paid Social': 1, DV360: 2, Programmatic: 2, LinkedIn: 3, 'Microsoft Ads': 4, Reddit: 5, Other: 6 };
+const SERIES_BY_NAME = { 'Google Ads': 0, 'Paid Search': 0, 'Facebook Ads': 1, Meta: 1, 'Paid Social': 1, DV360: 2, Programmatic: 2, LinkedIn: 3, 'Microsoft Ads': 4, Reddit: 5, Other: 6, 'Amazon Ads': 7, 'Retail Media': 7, 'Amazon DSP': 8 };
+// Names without a fixed colour cycle through the first six colours (not grey, not the Amazon colours).
+const SERIES_CYCLE = 6;
 // A filter "narrows" the data when its list starts with an Any / All option and something else is picked:
 // that pill is tinted in the accent, as Yelp does for an active filter.
 // Label of the selected option: the select's title, so a name that still has to be cut is readable on hover.
 const optLabel = (value, opts) => ((opts || []).find(o => o.v === value) || {}).l || '';
 const narrows = (value, opts) => !!(opts && opts.length && opts[0].v === '' && value != null && value !== '');
-const seriesColor = (name, i) => SERIES[name in SERIES_BY_NAME ? SERIES_BY_NAME[name] : i % (SERIES.length - 1)];
+const seriesColor = (name, i) => SERIES[name in SERIES_BY_NAME ? SERIES_BY_NAME[name] : i % SERIES_CYCLE];
 // Text colour that keeps WCAG AA contrast on a series colour (precomputed per theme as --c-ppon* / --c-spon*).
 const inkOn = c => { let i = PALETTE.indexOf(c); if (i >= 0) return `var(--c-ppon${i})`; i = SERIES.indexOf(c); return i >= 0 ? `var(--c-spon${i})` : C.onLight; };
 
@@ -968,7 +986,7 @@ const TIPS = {
 const INFO = {
   range: 'The dates every tile on this tab shows. The latest date is the last full day of data.',
   compare: 'What the period is compared with. vs previous: the same number of days just before; vs last year: 52 weeks earlier, so weekdays line up; none: no comparison.',
-  conv: `Which conversions count in Conversions, CPA${SHOW_REVENUE ? ', conversion rate and ROAS' : ' and conversion rate'}. The list holds every conversion type in the data that has conversions; tick one or several. ${CONV_OVERLAP} Spend, clicks and impressions are never affected.`,
+  conv: `Which conversions count in Conversions, CPA${SHOW_REVENUE ? ', conversion rate and ROAS' : ' and conversion rate'}. The list holds every conversion type in the data that has conversions, with its conversions in the applied period (the dates at the top of the list; a period picked in the bar counts after Update); tick one or several. ${CONV_OVERLAP} Spend, clicks and impressions are never affected.`,
   trend: 'The metric over time as columns, with a second metric as a line on the right axis. Click a column to drill in.',
   coverage: 'How often the search ads showed out of all the times they could have, and why the rest were missed: the ad ranked too low or the budget ran out. The three shares add up to 100%.',
   xf: 'When on, clicking a row or bar in another tile also filters this tile. When off, this tile ignores those clicks.',
@@ -1557,7 +1575,7 @@ export class ReportingSuiteStokkeApp extends DataApp {
     try { const t = new URLSearchParams(window.location.search).get('tab'); if (['track', 'problem', 'why', 'build', ...(SHOW_ASK ? ['ask'] : [])].includes(t)) this.tab = t; } catch (e) { /* the tab stays on the first one */ }
     this.applied = null;
     this.pending = null;
-    this.opts = { accounts: [], channels: [], campaigns: [], campTrunc: false, types: [], actKeys: [], pubs: [] };
+    this.opts = { accounts: [], channels: [], campaigns: [], campTrunc: false, types: [], actKeys: [], pubs: [], mcPubs: {} };
     this.convDef = []; // the default conversion (shared CONVERSIONS block), set once at boot
     this.convVol = new Map(); // conversions per type in the period, for the counts in the Conversion picker
     this.xf = [];
@@ -1953,17 +1971,21 @@ export class ReportingSuiteStokkeApp extends DataApp {
     const sc = (fl, ...keys) => { const o = { ...fl }; keys.forEach(k => { if (p[k]) o[f(k)] = lookerValue(p[k]); }); return o; };
     const dist = (fld, fl) => this.q([fld], fl, [`${fld} asc`], '500');
     try {
-      const [accts, chans, camps, convs, pubs] = await Promise.all([
+      const [accts, chans, camps, convs, pubs, mcp] = await Promise.all([
         dist(f('account'), sc(withClient, 'channel')),
         dist(f('channel'), sc(withClient, 'account')),
         this.q([f('campaign')], sc(withClient, 'account', 'channel'), [`${f('campaign')} asc`], String(CAMP_LIMIT)),
         this.q([f('publisher'), f('conversion_type'), f('total_conversions_measure')], withClient, [`${f('total_conversions_measure')} desc`], '2000'),
         dist(f('publisher'), withClient),
+        this.q([f('media_channel'), f('publisher')], withClient, [`${f('media_channel')} asc`, `${f('publisher')} asc`], '500'),
       ]);
       // Conversion types (shared CONVERSIONS block): every type with conversions, the same list as Campaign Deep Dive.
       const types = convCatalog(convs, f('publisher'), f('conversion_type'), f('total_conversions_measure'));
       this.opts = { ...this.opts, accounts: vals(accts, f('account')), channels: vals(chans, f('channel')), campaigns: vals(camps, f('campaign')), campTrunc: camps.length >= CAMP_LIMIT,
-        types, actKeys: [...new Set(types.flatMap(t => t.keys))].sort(), pubs: vals(pubs, f('publisher')) };
+        types, actKeys: [...new Set(types.flatMap(t => t.keys))].sort(), pubs: vals(pubs, f('publisher')), mcPubs: mcPubsOf(mcp, f('media_channel'), f('publisher')) };
+      // Chart Builder: the ad group level offers the media channels in the data (Retail Media only where it exists).
+      const mcs = mcList(this.opts.mcPubs);
+      if (mcs.length) CBX_MEDIA.AdGroup = mcs;
     } catch (e) { /* option lists stay as they were; tiles surface their own errors */ }
   }
 
@@ -4421,7 +4443,7 @@ export class ReportingSuiteStokkeApp extends DataApp {
         <div class="ss-chat-log">
           ${this.chat.length ? nothing : html`
             <div class="ss-chat-empty">
-              <div>Ask anything about ${this.applied.client}’s cross-channel performance (${this.pubsText()}). For example:</div>
+              <div>Ask anything about ${this.applied.client || BRAND.clientName}’s cross-channel performance (${this.pubsText()}). For example:</div>
               <div class="ss-chat-sugg">${ASK_SUGGESTIONS.map((q) => html`<button class="ss-chip-btn" @click=${() => this.ask(q)}>${q}</button>`)}</div>
             </div>`}
           ${this.chatBusy ? html`<div class="ss-msg agent"><div class="ss-typing">Thinking… the agent runs queries before answering, this can take about a minute.</div></div>` : nothing}
@@ -5203,7 +5225,7 @@ export class ReportingSuiteStokkeApp extends DataApp {
         <div class="ss-cbxrow">
           ${this.cbSel('Data level', c.grain, CBX_GRAINS.map(g => ({ v: g, l: g })), v => this.cbxSetGrain(i, v), grainTxt)}
           ${mcAll.length > 1 ? this.cbSel('Media channel', c.media, [{ v: 'All', l: 'All channels' }, ...mcAll.map(m => ({ v: m, l: m }))], v => this.cbxSetMedia(i, v))
-            : html`<div class="ss-cb"><span>Media channel${this.info(`${c.grain} rows are Paid Search only (${c.grain === 'Keyword' ? 'Google Ads and Microsoft Ads' : 'Google Ads'}).`)}</span><span class="ss-cbxfixed">${mcAll[0]}</span></div>`}
+            : html`<div class="ss-cb"><span>Media channel${this.info(c.grain === 'AdGroup' ? `This client's ad group rows are ${mcAll[0]} only (${((this.opts.mcPubs || {})[mcAll[0]] || []).join(', ')}).` : `${c.grain} rows are Paid Search only (${c.grain === 'Keyword' ? 'Google Ads and Microsoft Ads' : 'Google Ads'}).`)}</span><span class="ss-cbxfixed">${mcAll[0]}</span></div>`}
           ${this.cbxUsesPeriod(c) ? nothing : html`<div class="ss-cb"><span>Dates</span><span class="ss-cbxdates">
             <input type="date" .value=${c.s} min=${minD} max=${c.e} aria-label="Start date" @change=${e => { if (e.target.value) this.cbxSetDates(i, e.target.value, null); }} />
             <input type="date" .value=${c.e} min=${c.s} max=${maxD} aria-label="End date" @change=${e => { if (e.target.value) this.cbxSetDates(i, null, e.target.value); }} /></span></div>`}
@@ -5400,7 +5422,7 @@ export class ReportingSuiteStokkeApp extends DataApp {
     const lineLike = type === 'line' || type === 'area';
     // Colours: publishers and media channels keep their fixed colours (SERIES_BY_NAME); one series is the orange accent
     // (lines) or the light orange bar fill (bars), as on the other tabs; combos draw orange columns and an ink line.
-    const byName = (name, j) => ch.series[name in SERIES_BY_NAME ? SERIES_BY_NAME[name] : j % (ch.series.length - 1)];
+    const byName = (name, j) => ch.series[name in SERIES_BY_NAME ? SERIES_BY_NAME[name] : j % SERIES_CYCLE];
     const platformCat = ['publisher', 'media_channel'].includes(b.catKey);
     const platformSeries = ['publisher', 'media_channel'].includes(b.seriesKey);
     const single = series.length === 1 && !rule.combo;
@@ -5619,12 +5641,14 @@ export class ReportingSuiteStokkeApp extends DataApp {
       const q = cp.q.trim().toLowerCase();
       const types = this.opts.types || [];
       const vol = this.convVol || new Map();
+      // the counts' period: the applied window (a period picked in the bar counts after Update)
+      const per = this.win ? rgText([this.win.s, this.win.e]) : 'the applied period';
       const matches = types.filter(o => !q || o.v.toLowerCase().includes(q));
       const draft = new Set(cp.draft);
       const set = list => { this.convpick = { ...this.convpick, draft: types.map(o => o.v).filter(v => list.includes(v)) }; };
       const toggle = (v, on) => set(on ? [...cp.draft, v] : cp.draft.filter(x => x !== v));
       const changed = cp.draft.length > 0 && JSON.stringify(cp.draft) !== JSON.stringify(sel);
-      const item = o => html`<li><label title=${`${o.v} (${o.pubs.join(', ')})`}><input type="checkbox" .checked=${draft.has(o.v)} @change=${e => toggle(o.v, e.target.checked)} /><span>${o.v}</span><em class="ss-cpk-n" title="Conversions in the selected period">${convVolTxt(vol.get(o.v) || 0)}</em></label></li>`;
+      const item = o => html`<li><label title=${`${o.v} (${o.pubs.join(', ')})`}><input type="checkbox" .checked=${draft.has(o.v)} @change=${e => toggle(o.v, e.target.checked)} /><span>${o.v}</span><em class="ss-cpk-n" title=${`Conversions in ${per}`}>${convVolTxt(vol.get(o.v) || 0)}</em></label></li>`;
       pop = html`<div class="ss-mcs-pop ${cp.alignR ? 'r' : ''}" role="dialog" aria-label="Choose conversions">
         <input type="search" class="ss-mcs-q" placeholder="Search conversions" aria-label="Search conversions" .value=${cp.q}
           @input=${e => { this.convpick = { ...this.convpick, q: e.target.value }; }} />
@@ -5632,6 +5656,7 @@ export class ReportingSuiteStokkeApp extends DataApp {
           <button type="button" class="ss-link" ?disabled=${!matches.length || matches.every(o => draft.has(o.v))} @click=${() => set([...cp.draft, ...matches.map(o => o.v)])}>${q ? `Select all matches (${matches.length})` : 'Select all'}</button>
           <button type="button" class="ss-link" ?disabled=${!cp.draft.length} @click=${() => set([])}>Clear</button>
         </div>
+        <p class="ss-mcs-note">Conversions in ${per}</p>
         <ul class="ss-mcs-list">${matches.length ? matches.map(item) : html`<li class="ss-mcs-none">No conversion contains “${cp.q.trim()}”</li>`}</ul>
         ${cp.draft.length > 1 ? html`<p class="ss-mcs-note" role="note">${CONV_OVERLAP}</p>` : nothing}
         <div class="ss-mcs-foot"><span role="status" class=${cp.draft.length ? '' : 'ss-cpk-need'}>${cp.draft.length ? `${cp.draft.length} selected` : 'Pick at least one conversion'}</span><span class="ss-sp"></span>
@@ -5789,7 +5814,7 @@ export class ReportingSuiteStokkeApp extends DataApp {
           ${li('Cross-filter', INFO.xf)}</ul>
         ${conversions}
         <h4>Campaign table</h4><ul>
-          ${li('Channel', 'Paid Search, Paid Social or Programmatic.')}
+          ${li('Channel', `${mcList(this.opts.mcPubs).join(', ') || 'The channel group of each publisher'}.`)}
           ${li(this.vsLabel('spend'), this.vsTip('spend'))}
           ${li(this.leadsLabel(), this.leadsTip())}
           ${li('Change', this.changeTip())}
@@ -5817,7 +5842,7 @@ export class ReportingSuiteStokkeApp extends DataApp {
           ${li('Independent', 'This tab has its own data level, media channel, dates, time grain, dimensions, measures, filters and conversion. The date range, comparison and conversion of the other tabs do not apply here.')}
           ${li('Chart type', 'Chosen first: it decides which dimensions, measures and time controls are offered. Stacked charts, Pie and Donut take sums only, because ratios can’t be stacked or sliced.')}
           ${li('Data level', 'Each chart reads one level only, so totals never mix: AdGroup (every publisher), Keyword (Google Ads and Microsoft Ads search) or Search Term (Google Ads search). Keyword, match type, search term and query intent exist only at their levels; impression share and lost IS at AdGroup only.')}
-          ${li('Media channel', 'All channels, or one of Paid Search, Paid Social and Programmatic. Keyword and Search Term rows are Paid Search only.')}
+          ${li('Media channel', `All channels, or one of ${mcList(this.opts.mcPubs).join(', ') || 'the channels in the data'}. Keyword and Search Term rows are Paid Search only.`)}
           ${li('Dates and time grain', 'A start and an end date, up to the last full day of data; day, week or month on time charts. A first or last week or month only partly inside the dates is drawn hollow or lighter and marked (partial); its value is not adjusted.')}
           ${li('Scorecard period', 'A Scorecard shows one day, week or month, by default the latest complete one, instead of the dates.')}
           ${li('Top N and series', 'Bar and Column show the top 10 or 25 values by the first measure, Pie and Donut the top 5 or 10 with the rest grouped as Other; a breakdown shows at most 10 series.')}
@@ -5833,7 +5858,7 @@ export class ReportingSuiteStokkeApp extends DataApp {
       <details><summary>Data &amp; definitions</summary>
         ${body}
         <h4>About the data</h4><ul>
-          ${li('Platforms', `${this.pubsText()}, grouped into Paid Search, Paid Social and Programmatic.`)}
+          ${li('Platforms', `${this.pubsText()}, grouped by media channel: ${mcDesc(this.opts.mcPubs) || 'as in the data'}.`)}
           ${li('Latest data', 'Data runs to the last full day.')}
           ${li('Large numbers', 'Numbers from 1,000 are shortened to K, M and B; hover a value to see it in full.')}
           ${li('Rates', `Rates such as CPA, CTR${SHOW_REVENUE ? ' and ROAS' : ' and conversion rate'} are calculated from the period totals, never averaged.`)}

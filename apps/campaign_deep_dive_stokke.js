@@ -339,6 +339,22 @@ const convTypesOfKeys = (keys, types) => {
   return ks.every(k => covered.has(k)) ? { types: hit.map(t => t.v), exact: covered.size === ks.length } : null;
 };
 // ===== end CONVERSIONS =====
+// ===== MEDIA CHANNELS (shared block, both apps; 2026-12-18): channel -> publishers, read from the client's data =====
+// Texts and the Chart Builder's channel options are built from the media_channel / publisher pairs in the data, so a
+// channel such as Retail Media (Amazon Ads) appears only for the clients that have it.
+const MC_ORDER = ['Paid Search', 'Paid Social', 'Programmatic', 'Retail Media'];
+const mcSort = (a, b) => { const i = MC_ORDER.indexOf(a), j = MC_ORDER.indexOf(b); return (i < 0 ? 99 : i) - (j < 0 ? 99 : j) || a.localeCompare(b); };
+// rows (media_channel, publisher) -> { channel: [publishers, sorted] }
+const mcPubsOf = (rows, fm, fp) => {
+  const m = {};
+  rows.forEach(r => { const mc = r[fm], pb = r[fp]; if (!mc || !pb) return; m[mc] = m[mc] || []; if (!m[mc].includes(pb)) m[mc].push(pb); });
+  Object.values(m).forEach(l => l.sort());
+  return m;
+};
+const mcList = m => Object.keys(m || {}).sort(mcSort);
+// "Paid Search (Google Ads, Microsoft Ads), Paid Social (Facebook Ads), …"
+const mcDesc = m => mcList(m).map(k => `${k} (${m[k].join(', ')})`).join(', ');
+// ===== end MEDIA CHANNELS =====
 // Status badges for these volumes stay neutral: more or less of them is neither good nor bad on its own.
 const NEUTRAL_STATUS = ['spend', 'clicks', 'imps'];
 
@@ -898,7 +914,7 @@ const GLOSS = {
   range: 'Date range: the period every tab shows. Presets end on the latest day of data. MTD is the default; while the new month has fewer than 7 days of data, the dashboard opens on the previous complete month.',
   compare: 'Comparison: vs previous = the same number of days just before; Last month: the previous complete month; MTD: the same days of the previous month. vs last year = 364 days earlier, so weekdays line up.',
   weeks: 'Weeks run Monday to Sunday everywhere. Month-to-date comparisons (MoM, YoY) use the same day range.',
-  mc: 'Media channel: Paid Search (Google Ads, Microsoft Ads), Paid Social (Facebook Ads, LinkedIn, Reddit), Programmatic (DV360).',
+  mc: 'Media channel: the channel group of each publisher, as in the data.', // set from the data in loadOptions (mcTexts)
   conv: `Conversion 1 and Conversion 2: each counts one or more conversion types, added together. Conversion 1 (${CONV_DEFAULT_TXT.replace(/\.$/, '').replace('The default is', 'by default')}) drives every tab; Conversion 2 is optional and is not used on the Strategic tab. Spend, impressions and clicks are never filtered by them.`,
   cpsum: 'Several conversion types: their conversions and revenue are added up, each type counted on every publisher that reports it. CPA = spend ÷ conversions; ROAS counts only the publishers that report revenue for that conversion in the period.',
   taxpos: 'Taxonomy positions: keep the campaigns whose name has the chosen value at that position. “(no position N)”: the name has no part there. They filter every tab.',
@@ -1168,7 +1184,7 @@ const INFO = {
   eff: 'Show efficiency as CPA (cost per conversion) or ROAS (revenue per $1 of spend).',
   snap: 'Spend, conversions and efficiency for the last three complete weeks and the month to date. Ignores the date range.',
   snapBy: 'Show the total only, or one block per channel, publisher or campaign name part.',
-  mc: 'Paid Search, Paid Social or Programmatic. See Data & definitions.',
+  mc: 'The channel group of each publisher. See Data & definitions.', // set from the data in loadOptions (mcTexts)
   pub: 'The ad platform that ran the campaign.',
   ctype: 'Campaign type as each publisher names it, such as Search or Performance Max.',
   dev: 'Device type. LinkedIn and Reddit have no device split and show Mixed.',
@@ -1939,6 +1955,12 @@ export class MediaDeepDiveStokkeApp extends DataApp {
       (pubByMc[mc] = pubByMc[mc] || []).push(pb);
     });
     Object.values(pubByMc).forEach(l => l.sort());
+    // Media channel definitions from the data (one app per page, so the module texts follow this client's data).
+    if (mcList(pubByMc).length) {
+      GLOSS.mc = `Media channel: ${mcDesc(pubByMc)}.`;
+      TILE_DEFS.mc = GLOSS.mc;
+      INFO.mc = `${mcList(pubByMc).join(', ')}. See Data & definitions.`;
+    }
     // Conversion types (shared CONVERSIONS block): every type with conversions, the same list as the Pacing dashboard.
     const types = convCatalog(convs, f('publisher'), f('conversion_type'), f('total_conversions_measure'));
     // Programmatic has missing days in January 2025 and January 2026: any January day in the data range with no Programmatic row.
